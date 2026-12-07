@@ -367,8 +367,7 @@ export default async function install(app) {
     applyMapStyle(mode);
   };
   basemapControl.addEventListener("calciteSegmentedControlChange", onBasemapChange);
-  const switchLabel = el("calcite-label", { text: "Basemap" }, [basemapControl]);
-  switchMount.replaceChildren(el("div", { class: "pap-stack" }, [switchLabel]));
+  switchMount.replaceChildren(el("div", { class: "pap-stack" }, [basemapControl]));
   app.onCleanup(() => {
     basemapControl.removeEventListener("calciteSegmentedControlChange", onBasemapChange);
     switchMount.replaceChildren();

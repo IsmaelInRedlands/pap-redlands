@@ -15,7 +15,7 @@
     "preset": "map",
     "showHeader": true,
     "theme": {
-      "mode": "light"
+      "mode": "dark"
     },
     "layout": {
       "right": {
@@ -56,7 +56,7 @@
         "id": "pap-digitizer",
         "label": "PAP digitizer",
         "bundlePath": "./src/behaviors/pap-digitizer.js",
-        "sourceSha256": "a3c2738315f6147a02f519e0c8ed32cfd9e0f8b6866b66c12199621e9bb588a0",
+        "sourceSha256": "ced14b251fbf168a40f6a6e7a9ff55792a44bc2cf892bcbf05e80cdf4d241002",
         "modulePaths": [
           "esri/Basemap",
           "esri/Graphic",
@@ -84,7 +84,7 @@
             "actionId": "pap-map-click"
           }
         ],
-        "installedAt": "2026-12-07T06:06:21.944Z"
+        "installedAt": "2026-12-07T06:11:33.470Z"
       }
     ]
   },
@@ -102,7 +102,7 @@
         "runtime/theme.js": "021d393948b25b63f69f7fe2c0f66c373a76161b68bad02af28ceae7f4349ab9",
         "runtime/shell.css": "e0a4df80aacf1ab395bfab4b86d9ce73338449f84619d0dcfa63fcae988b6dfb",
         "runtime/locale.js": "46349672319be1ac5d5dad8acc10db2b7f4798319ecdf314332aec6fa00bd3f2",
-        "runtime/auth.js": "c5dc0dc0af5bbe54a7dc7e4dd527867f9c7c601efb933d842c0f210cab2614dc",
+        "runtime/auth.js": "c812d8d513ea90bfab4dae1b4d1686630396b08e473e8754dc2bb153974d09ac",
         "nova-app.d.ts": "57166c0257bff32fe20f0870d6c92683eb2b15753f1e45c7f9ceee36da5097bf",
         "nova-design.schema.json": "adec466c7735f9bb1929b68f1565a597c34981515064302c46614039b499c255"
       }
@@ -111,7 +111,7 @@
       "design/DESIGN.md": "55d9f2ca3cfd8b4b87c7c1f47d40983c629a225991d023ceb0324110d2cf1128",
       "design/manifest.json": "9d6e9df82c7a6be79844bea74e77d6ccf55a0b338bc42c2bb0b0b83a6d485780",
       "design/tokens.json": "a561a21f6adc88d6919139c0bfca4168580fb3db01dc8cc64ae13ba2efc298c5",
-      "src/behaviors/pap-digitizer.js": "fbae7ecf274104a6da49b2cbd9ebc950603cd431b6d2ed77dc8a2d1504a9cd3e",
+      "src/behaviors/pap-digitizer.js": "0e9004b7e61d5e20a66c7064e99a31399180f506effe517e7d3473feadf36380",
       "src/styles/app.css": "ace4210501bc6054987f13733c7f90970971aad42abea8ac011bcbf6713306ab"
     },
     "ownedGraphicsLayerIds": [],
