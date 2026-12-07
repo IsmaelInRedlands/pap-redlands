@@ -391,7 +391,7 @@ export default async function install(app) {
   const undoButton = el("calcite-button", { appearance: "outline", kind: "neutral", scale: "s", "icon-start": "undo", text: "Undo delete", disabled: true });
   const toolbar = el("div", { class: "pap-row" }, [summaryChip, undoButton]);
 
-  const statusControl = el("calcite-segmented-control", { width: "full", scale: "m", label: "Status" });
+  const statusControl = el("calcite-segmented-control", { width: "full", scale: "s", label: "Status" });
   const notValidatedItem = el("calcite-segmented-control-item", { value: NOT_VALIDATED, text: NOT_VALIDATED });
   const validatedItem = el("calcite-segmented-control-item", { value: VALIDATED, text: VALIDATED });
   statusControl.append(notValidatedItem, validatedItem);
@@ -399,7 +399,7 @@ export default async function install(app) {
   const inputs = {};
   const listeners = [];
   function field(key, label, attr, options = {}) {
-    const input = el("calcite-input-text", { scale: "m", placeholder: options.placeholder || "" });
+    const input = el("calcite-input-text", { scale: "s", placeholder: options.placeholder || "" });
     if (options.readonly) input.setAttribute("read-only", "");
     inputs[key] = { input, attr };
     if (attr && !options.readonly) {
@@ -412,11 +412,11 @@ export default async function install(app) {
       input.addEventListener("calciteInputTextChange", handler);
       listeners.push(() => input.removeEventListener("calciteInputTextChange", handler));
     }
-    return el("calcite-label", { text: label }, [input]);
+    return el("calcite-label", { text: label, scale: "s" }, [input]);
   }
 
   const form = el("div", { class: "pap-form" }, [
-    el("calcite-label", { text: "Status" }, [statusControl]),
+    el("calcite-label", { text: "Status", scale: "s" }, [statusControl]),
     el("div", { class: "pap-grid" }, [
       field("num", "Street number", F.num),
       field("type", "Street type", F.type),

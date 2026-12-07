@@ -1,13 +1,49 @@
+#app-header {
+  padding-block: 6px;
+  min-height: 0;
+}
+
+#app-header > div:first-child {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+#app-header #app-title,
+#app-header #app-subtitle {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#app-header #app-title {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+#app-header #app-subtitle {
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+#app-region-right {
+  padding-block: 8px;
+  gap: 8px;
+}
+
 [data-block-id="basemap-switch"] .pap-stack,
 [data-block-id="pap-panel"] .pap-stack {
   display: grid;
-  gap: var(--app-gap, 12px);
+  gap: 6px;
   min-width: 0;
 }
 
 [data-block-id="pap-panel"] .pap-form:not([hidden]) {
   display: grid;
-  gap: var(--app-gap, 12px);
+  gap: 6px;
   min-width: 0;
 }
 
@@ -27,7 +63,7 @@
 [data-block-id="pap-panel"] .pap-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--app-gap, 12px);
+  gap: 8px;
 }
 
 [data-block-id="pap-panel"] .pap-title {
