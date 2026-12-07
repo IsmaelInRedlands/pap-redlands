@@ -161,11 +161,10 @@
       "showLabels": true
     },
     {
-      "id": "1a24eeaad36-layer-3",
+      "id": "1a24f1aa780-layer-68",
       "disablePopup": true,
       "title": "PAPs",
-      "url": "https://services2.arcgis.com/fJJEXNgxjn0dpNsi/arcgis/rest/services/Redlands_PAPs/FeatureServer/0",
-      "itemId": "81712a52adbf423daf2182c45b0cf86a",
+      "url": "https://services2.arcgis.com/fJJEXNgxjn0dpNsi/arcgis/rest/services/Redlands_PAPs_ZIP_Editable/FeatureServer/0",
       "layerType": "ArcGISFeatureLayer",
       "showLabels": true,
       "layerDefinition": {
@@ -402,12 +401,12 @@
           "latestWkid": 3857,
           "wkid": 102100
         },
-        "xmin": -13044050.079385158,
-        "ymin": 4034956.093789996,
-        "xmax": -13043758.663214844,
-        "ymax": 4035326.9328100043
+        "xmin": -13043738.7328569,
+        "ymin": 4035179.087996409,
+        "xmax": -13043595.41342891,
+        "ymax": 4035362.118849239
       },
-      "scale": 2256.9943525,
+      "scale": 1128.497176,
       "rotation": 0
     }
   }

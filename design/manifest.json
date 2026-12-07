@@ -1,9 +1,10 @@
 {
-  "name": "Calcite",
+  "name": "Canopy",
   "origin": {
-    "id": "calcite",
+    "id": "canopy",
     "source": {
       "kind": "built-in"
-    }
+    },
+    "sourceSha256": "2d27dcaea8a156d283f40abb8e2d6c24911b042b7f58be169b2ac0b67f735e2e"
   }
 }

@@ -1,11 +1,11 @@
-// PAP digitizer: click to add, snap to the parcel boundary, auto-fill address + APN,
+// PAP digitizer (edits the "Redlands PAPs with ZIP" layer): click to add, snap to the parcel boundary, auto-fill address + APN,
 // edit in the side panel, drag to move, Delete to remove, undo deletes.
 export const behavior = {
   label: "PAP digitizer",
   mounts: ["basemap-switch", "pap-panel"],
   interactions: [{ id: "pap-map-click", trigger: { type: "map-click" }, actionId: "pap-map-click" }],
   config: {
-    papLayerId: "1a24eeaad36-layer-3",
+    papLayerId: "1a24f1aa780-layer-68",
     parcelLayerId: "1a18f2b4cc1-layer-2",
   },
 };
@@ -156,8 +156,9 @@ export default async function install(app) {
   view.popupEnabled = false;
   view.closePopup?.();
 
-  const basemapId = clean(app.map.basemap?.id || app.map.basemap?.title).toLowerCase();
-  applyMapStyle(/satellite|imagery|hybrid/.test(basemapId) ? "imagery" : "streets");
+  // The app always opens on imagery.
+  app.map.basemap = Basemap.fromId("satellite");
+  applyMapStyle("imagery");
 
   // selection ring (runtime only)
   const ringLayer = new GraphicsLayer({ title: "PAP selection", listMode: "hide" });
@@ -391,8 +392,6 @@ export default async function install(app) {
   const undoButton = el("calcite-button", { appearance: "outline", kind: "neutral", scale: "s", "icon-start": "undo", text: "Undo delete", disabled: true });
   const toolbar = el("div", { class: "pap-row" }, [summaryChip, undoButton]);
 
-  const formTitle = el("h3", { class: "pap-title", text: "PAP" });
-  const statusChip = el("calcite-chip", { scale: "s", kind: "neutral", text: NOT_VALIDATED });
   const statusControl = el("calcite-segmented-control", { width: "full", scale: "m", label: "Status" });
   const notValidatedItem = el("calcite-segmented-control-item", { value: NOT_VALIDATED, text: NOT_VALIDATED });
   const validatedItem = el("calcite-segmented-control-item", { value: VALIDATED, text: VALIDATED });
@@ -418,7 +417,6 @@ export default async function install(app) {
   }
 
   const form = el("div", { class: "pap-form" }, [
-    el("div", { class: "pap-row" }, [formTitle, statusChip]),
     el("calcite-label", { text: "Status" }, [statusControl]),
     el("div", { class: "pap-grid" }, [
       field("num", "Street number", F.num),
@@ -431,10 +429,6 @@ export default async function install(app) {
       field("zip", "ZIP code", zipField, { readonly: !zipField }),
     ]),
     field("apn", "APN", F.apn),
-    el("div", { class: "pap-grid" }, [
-      field("x", "X (longitude)", F.x, { readonly: true }),
-      field("y", "Y (latitude)", F.y, { readonly: true }),
-    ]),
   ]);
   const zipNote = el("p", { class: "pap-hint", text: "" });
   if (!zipField) {
@@ -486,8 +480,6 @@ export default async function install(app) {
   function updateStatusChip() {
     const rec = cache.get(selectedOid);
     const status = clean(rec?.attrs[F.status]) || NOT_VALIDATED;
-    statusChip.textContent = status;
-    statusChip.setAttribute("kind", status === VALIDATED ? "success" : "warning");
     statusControl.value = status;
     (status === VALIDATED ? validatedItem : notValidatedItem).checked = true;
   }
@@ -507,7 +499,6 @@ export default async function install(app) {
     form.hidden = !rec;
     howTo.hidden = !!rec;
     if (!rec) return;
-    formTitle.textContent = `PAP ${rec.oid}`;
     for (const { input, attr } of Object.values(inputs)) {
       if (attr) input.value = rec.attrs[attr] === null || rec.attrs[attr] === undefined ? "" : String(rec.attrs[attr]);
     }
