@@ -1,0 +1,414 @@
+{
+  "operationalLayers": [
+    {
+      "id": "1a18f2b4cc1-layer-2",
+      "disablePopup": true,
+      "title": "Redlands Parcels",
+      "url": "https://services.arcgis.com/FLM8UAw9y5MmuVTV/arcgis/rest/services/Parcels_APN_Only/FeatureServer/1",
+      "itemId": "482b3139f33d480aab3a2076dcbe569d",
+      "layerType": "ArcGISFeatureLayer",
+      "blendMode": "normal",
+      "layerDefinition": {
+        "fieldConfigurations": [
+          {
+            "name": "SiteNumber",
+            "fieldFormat": {
+              "type": "number",
+              "useGrouping": "never"
+            }
+          },
+          {
+            "name": "Acres",
+            "fieldFormat": {
+              "type": "number",
+              "maximumFractionDigits": 6,
+              "minimumFractionDigits": 6,
+              "useGrouping": "never"
+            }
+          },
+          {
+            "name": "Inhabited",
+            "fieldFormat": {
+              "type": "number",
+              "useGrouping": "never"
+            }
+          },
+          {
+            "name": "CENSUSBL",
+            "fieldFormat": {
+              "type": "number",
+              "maximumFractionDigits": 6,
+              "minimumFractionDigits": 6,
+              "useGrouping": "never"
+            }
+          },
+          {
+            "name": "CENSUSTR",
+            "fieldFormat": {
+              "type": "number",
+              "maximumFractionDigits": 6,
+              "minimumFractionDigits": 6,
+              "useGrouping": "never"
+            }
+          },
+          {
+            "name": "created_date",
+            "fieldFormat": {
+              "type": "date-time",
+              "dateStyle": "short",
+              "hour12": "always",
+              "timeStyle": "short"
+            }
+          },
+          {
+            "name": "last_edited_date",
+            "fieldFormat": {
+              "type": "date-time",
+              "dateStyle": "short",
+              "hour12": "always",
+              "timeStyle": "short"
+            }
+          },
+          {
+            "alias": "SHAPE.STArea()",
+            "name": "Shape__Area",
+            "fieldFormat": {
+              "type": "number",
+              "maximumFractionDigits": 6,
+              "minimumFractionDigits": 6,
+              "useGrouping": "never"
+            }
+          },
+          {
+            "alias": "SHAPE.STLength()",
+            "name": "Shape__Length",
+            "fieldFormat": {
+              "type": "number",
+              "maximumFractionDigits": 6,
+              "minimumFractionDigits": 6,
+              "useGrouping": "never"
+            }
+          }
+        ],
+        "drawingInfo": {
+          "labelingInfo": [
+            {
+              "labelExpression": "[APN]",
+              "labelExpressionInfo": {
+                "expression": "$feature.APN"
+              },
+              "labelPlacement": "esriServerPolygonPlacementAlwaysHorizontal",
+              "maxScale": 0,
+              "minScale": 3700,
+              "repeatLabel": true,
+              "symbol": {
+                "type": "esriTS",
+                "color": [
+                  255,
+                  255,
+                  255,
+                  255
+                ],
+                "font": {
+                  "family": "sans-serif",
+                  "size": 9.5,
+                  "weight": "bold"
+                },
+                "horizontalAlignment": "center",
+                "kerning": true,
+                "haloColor": [
+                  0,
+                  0,
+                  0,
+                  217
+                ],
+                "haloSize": 1.5,
+                "rotated": false,
+                "text": "",
+                "verticalAlignment": "baseline",
+                "xoffset": 0,
+                "yoffset": 0,
+                "angle": 0
+              }
+            }
+          ],
+          "renderer": {
+            "type": "simple",
+            "symbol": {
+              "type": "esriSFS",
+              "color": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "outline": {
+                "type": "esriSLS",
+                "color": [
+                  255,
+                  214,
+                  0,
+                  255
+                ],
+                "width": 1.4,
+                "style": "esriSLSSolid"
+              },
+              "style": "esriSFSSolid"
+            }
+          }
+        }
+      },
+      "showLabels": true
+    },
+    {
+      "id": "1a24eeaad36-layer-3",
+      "disablePopup": true,
+      "title": "PAPs",
+      "url": "https://services2.arcgis.com/fJJEXNgxjn0dpNsi/arcgis/rest/services/Redlands_PAPs/FeatureServer/0",
+      "itemId": "81712a52adbf423daf2182c45b0cf86a",
+      "layerType": "ArcGISFeatureLayer",
+      "showLabels": true,
+      "layerDefinition": {
+        "drawingInfo": {
+          "labelingInfo": [
+            {
+              "labelExpressionInfo": {
+                "expression": "var parts = [DefaultValue($feature.STREET_NUM, \"\"), DefaultValue($feature.STREET_NAME, \"\"), DefaultValue($feature.STREET_TYPE, \"\")];\nreturn Trim(Concatenate(parts, \" \"));"
+              },
+              "labelPlacement": "esriServerPointLabelPlacementAboveCenter",
+              "repeatLabel": true,
+              "symbol": {
+                "type": "esriTS",
+                "color": [
+                  255,
+                  255,
+                  255,
+                  255
+                ],
+                "font": {
+                  "family": "sans-serif",
+                  "size": 11,
+                  "weight": "bold"
+                },
+                "horizontalAlignment": "center",
+                "kerning": true,
+                "haloColor": [
+                  0,
+                  0,
+                  0,
+                  230
+                ],
+                "haloSize": 2,
+                "rotated": false,
+                "text": "",
+                "verticalAlignment": "baseline",
+                "xoffset": 0,
+                "yoffset": 0,
+                "angle": 0
+              }
+            }
+          ],
+          "renderer": {
+            "type": "uniqueValue",
+            "field1": "STATUS",
+            "defaultSymbol": {
+              "type": "esriSMS",
+              "color": [
+                255,
+                61,
+                0,
+                255
+              ],
+              "angle": 0,
+              "xoffset": 0,
+              "yoffset": 0,
+              "size": 13,
+              "style": "esriSMSCircle",
+              "outline": {
+                "type": "esriSLS",
+                "color": [
+                  255,
+                  255,
+                  255,
+                  255
+                ],
+                "width": 2.25,
+                "style": "esriSLSSolid"
+              }
+            },
+            "uniqueValueGroups": [
+              {
+                "classes": [
+                  {
+                    "label": "Not Validated",
+                    "symbol": {
+                      "type": "esriSMS",
+                      "color": [
+                        255,
+                        61,
+                        0,
+                        255
+                      ],
+                      "angle": 0,
+                      "xoffset": 0,
+                      "yoffset": 0,
+                      "size": 13,
+                      "style": "esriSMSCircle",
+                      "outline": {
+                        "type": "esriSLS",
+                        "color": [
+                          255,
+                          255,
+                          255,
+                          255
+                        ],
+                        "width": 2.25,
+                        "style": "esriSLSSolid"
+                      }
+                    },
+                    "values": [
+                      [
+                        "Not Validated"
+                      ]
+                    ]
+                  },
+                  {
+                    "label": "Validated",
+                    "symbol": {
+                      "type": "esriSMS",
+                      "color": [
+                        0,
+                        190,
+                        80,
+                        255
+                      ],
+                      "angle": 0,
+                      "xoffset": 0,
+                      "yoffset": 0,
+                      "size": 13,
+                      "style": "esriSMSCircle",
+                      "outline": {
+                        "type": "esriSLS",
+                        "color": [
+                          255,
+                          255,
+                          255,
+                          255
+                        ],
+                        "width": 2.25,
+                        "style": "esriSLSSolid"
+                      }
+                    },
+                    "values": [
+                      [
+                        "Validated"
+                      ]
+                    ]
+                  }
+                ]
+              }
+            ],
+            "uniqueValueInfos": [
+              {
+                "label": "Not Validated",
+                "symbol": {
+                  "type": "esriSMS",
+                  "color": [
+                    255,
+                    61,
+                    0,
+                    255
+                  ],
+                  "angle": 0,
+                  "xoffset": 0,
+                  "yoffset": 0,
+                  "size": 13,
+                  "style": "esriSMSCircle",
+                  "outline": {
+                    "type": "esriSLS",
+                    "color": [
+                      255,
+                      255,
+                      255,
+                      255
+                    ],
+                    "width": 2.25,
+                    "style": "esriSLSSolid"
+                  }
+                },
+                "value": "Not Validated"
+              },
+              {
+                "label": "Validated",
+                "symbol": {
+                  "type": "esriSMS",
+                  "color": [
+                    0,
+                    190,
+                    80,
+                    255
+                  ],
+                  "angle": 0,
+                  "xoffset": 0,
+                  "yoffset": 0,
+                  "size": 13,
+                  "style": "esriSMSCircle",
+                  "outline": {
+                    "type": "esriSLS",
+                    "color": [
+                      255,
+                      255,
+                      255,
+                      255
+                    ],
+                    "width": 2.25,
+                    "style": "esriSLSSolid"
+                  }
+                },
+                "value": "Validated"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "baseMap": {
+    "baseMapLayers": [
+      {
+        "id": "satellite-base-layer",
+        "showLegend": false,
+        "opacity": 1,
+        "title": "World Imagery",
+        "url": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer",
+        "visibility": true,
+        "layerType": "ArcGISTiledMapServiceLayer"
+      }
+    ],
+    "title": "Imagery"
+  },
+  "authoringApp": "ArcGIS API for JavaScript",
+  "authoringAppVersion": "5.2",
+  "spatialReference": {
+    "latestWkid": 3857,
+    "wkid": 102100
+  },
+  "timeZone": "system",
+  "version": "2.38",
+  "initialState": {
+    "viewpoint": {
+      "targetGeometry": {
+        "spatialReference": {
+          "latestWkid": 3857,
+          "wkid": 102100
+        },
+        "xmin": -13044050.079385158,
+        "ymin": 4034956.093789996,
+        "xmax": -13043758.663214844,
+        "ymax": 4035326.9328100043
+      },
+      "scale": 2256.9943525,
+      "rotation": 0
+    }
+  }
+}

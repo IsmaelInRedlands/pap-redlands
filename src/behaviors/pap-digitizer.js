@@ -1,0 +1,621 @@
+// PAP digitizer: click to add, snap to the parcel boundary, auto-fill address + APN,
+// edit in the side panel, drag to move, Delete to remove, undo deletes.
+export const behavior = {
+  label: "PAP digitizer",
+  mounts: ["basemap-switch", "pap-panel"],
+  interactions: [{ id: "pap-map-click", trigger: { type: "map-click" }, actionId: "pap-map-click" }],
+  config: {
+    papLayerId: "1a24eeaad36-layer-3",
+    parcelLayerId: "1a18f2b4cc1-layer-2",
+  },
+};
+
+const MAP_STYLES = {
+  streets: {
+    parcelLine: [0, 86, 214, 1],
+    parcelWidth: 1.4,
+    parcelText: [0, 48, 140, 1],
+    parcelHalo: [255, 255, 255, 0.95],
+    papText: [90, 10, 30, 1],
+    papHalo: [255, 255, 255, 1],
+  },
+  imagery: {
+    parcelLine: [255, 214, 0, 1],
+    parcelWidth: 1.4,
+    parcelText: [255, 255, 255, 1],
+    parcelHalo: [0, 0, 0, 0.85],
+    papText: [255, 255, 255, 1],
+    papHalo: [0, 0, 0, 0.9],
+  },
+};
+const NOT_VALIDATED = "Not Validated";
+const VALIDATED = "Validated";
+const PARCEL_FIELDS = ["APN", "SiteNumber", "PreDir", "StreetName", "StreetType", "PostDir", "City", "State", "Zip"];
+const PICK_TOLERANCE_PX = 14;
+const SNAP_SEARCH_METERS = 25;
+
+const clean = (v) => (v === null || v === undefined ? "" : String(v).trim());
+const round6 = (n) => Math.round(n * 1e6) / 1e6;
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "text") node.textContent = value;
+    else if (key === "class") node.className = value;
+    else if (value === true) node.setAttribute(key, "");
+    else if (value !== false && value !== null && value !== undefined) node.setAttribute(key, String(value));
+  }
+  for (const child of children) node.append(child);
+  return node;
+}
+
+export default async function install(app) {
+  const [Graphic, GraphicsLayer, Polyline, Point, Basemap, webMercatorUtils, proximity] = await Promise.all([
+    app.import("esri/Graphic"),
+    app.import("esri/layers/GraphicsLayer"),
+    app.import("esri/geometry/Polyline"),
+    app.import("esri/geometry/Point"),
+    app.import("esri/Basemap"),
+    app.import("esri/geometry/support/webMercatorUtils"),
+    app.import("esri/geometry/operators/proximityOperator"),
+  ]);
+
+  const view = app.view;
+  const pap = app.layers[app.config.papLayerId];
+  const parcels = app.layers[app.config.parcelLayerId];
+  app.assert(pap && parcels, "The PAPs or Redlands Parcels layer is missing from the map.");
+  await Promise.all([pap.load(), parcels.load()]);
+
+  const oidField = pap.objectIdField;
+  const fieldName = (name) => pap.fields.find((f) => f.name.toLowerCase() === name.toLowerCase())?.name;
+  const zipField = pap.fields.find((f) => /^zip/i.test(f.name))?.name || null;
+  const F = {
+    x: fieldName("X"),
+    y: fieldName("Y"),
+    num: fieldName("STREET_NUM"),
+    name: fieldName("STREET_NAME"),
+    type: fieldName("STREET_TYPE"),
+    city: fieldName("CITY"),
+    state: fieldName("STATE"),
+    apn: fieldName("APN"),
+    status: fieldName("STATUS"),
+  };
+
+  // ---- state ----
+  const cache = new Map(); // oid -> { oid, point, attrs }
+  const undoStack = [];
+  let selectedOid = null;
+  let busy = false;
+  let dragging = null;
+  let styleMode = "streets";
+  const timers = new Set();
+
+  // ---- map look ----
+  const markerSymbol = (color) => ({
+    type: "simple-marker",
+    style: "circle",
+    size: 13,
+    color,
+    outline: { color: [255, 255, 255, 1], width: 2.25 },
+  });
+  const labelExpression =
+    'var parts = [DefaultValue($feature.STREET_NUM, ""), DefaultValue($feature.STREET_NAME, ""), DefaultValue($feature.STREET_TYPE, "")];\nreturn Trim(Concatenate(parts, " "));';
+
+  function applyMapStyle(mode) {
+    styleMode = mode;
+    const s = MAP_STYLES[mode];
+    parcels.renderer = {
+      type: "simple",
+      symbol: { type: "simple-fill", color: [0, 0, 0, 0], outline: { color: s.parcelLine, width: s.parcelWidth } },
+    };
+    parcels.labelingInfo = [
+      {
+        labelExpressionInfo: { expression: "$feature.APN" },
+        labelPlacement: "always-horizontal",
+        minScale: 3700,
+        maxScale: 0,
+        symbol: {
+          type: "text",
+          color: s.parcelText,
+          haloColor: s.parcelHalo,
+          haloSize: 1.5,
+          font: { size: 9.5, weight: "bold" },
+        },
+      },
+    ];
+    parcels.labelsVisible = true;
+    parcels.popupEnabled = false;
+
+    pap.renderer = {
+      type: "unique-value",
+      field: F.status || "STATUS",
+      defaultSymbol: markerSymbol([255, 61, 0, 1]),
+      uniqueValueInfos: [
+        { value: NOT_VALIDATED, label: NOT_VALIDATED, symbol: markerSymbol([255, 61, 0, 1]) },
+        { value: VALIDATED, label: VALIDATED, symbol: markerSymbol([0, 190, 80, 1]) },
+      ],
+    };
+    pap.labelingInfo = [
+      {
+        labelExpressionInfo: { expression: labelExpression },
+        labelPlacement: "above-center",
+        symbol: {
+          type: "text",
+          color: s.papText,
+          haloColor: s.papHalo,
+          haloSize: 2,
+          font: { size: 11, weight: "bold" },
+        },
+      },
+    ];
+    pap.labelsVisible = true;
+    pap.popupEnabled = false;
+  }
+
+  const previousPopupEnabled = view.popupEnabled;
+  view.popupEnabled = false;
+  view.closePopup?.();
+
+  const basemapId = clean(app.map.basemap?.id || app.map.basemap?.title).toLowerCase();
+  applyMapStyle(/satellite|imagery|hybrid/.test(basemapId) ? "imagery" : "streets");
+
+  // selection ring (runtime only)
+  const ringLayer = new GraphicsLayer({ title: "PAP selection", listMode: "hide" });
+  app.map.add(ringLayer);
+  const ringSymbol = {
+    type: "simple-marker",
+    style: "circle",
+    size: 28,
+    color: [0, 200, 255, 0.22],
+    outline: { color: [0, 200, 255, 1], width: 3 },
+  };
+  function setRing(point) {
+    ringLayer.removeAll();
+    if (point) ringLayer.add(new Graphic({ geometry: point, symbol: ringSymbol }));
+  }
+
+  // ---- data helpers ----
+  async function refreshCache() {
+    const query = pap.createQuery();
+    query.where = "1=1";
+    query.outFields = ["*"];
+    query.returnGeometry = true;
+    query.outSR = view.spatialReference;
+    const { features } = await pap.queryFeatures(query);
+    cache.clear();
+    for (const f of features) {
+      const oid = f.attributes[oidField];
+      cache.set(oid, { oid, point: f.geometry, attrs: { ...f.attributes } });
+    }
+    if (selectedOid !== null && !cache.has(selectedOid)) selectedOid = null;
+    renderPanel();
+  }
+
+  function nearestPap(screenX, screenY) {
+    let best = null;
+    let bestDistance = PICK_TOLERANCE_PX;
+    for (const rec of cache.values()) {
+      const sp = view.toScreen(rec.point);
+      if (!sp) continue;
+      const d = Math.hypot(sp.x - screenX, sp.y - screenY);
+      if (d <= bestDistance) {
+        best = rec.oid;
+        bestDistance = d;
+      }
+    }
+    return best;
+  }
+
+  // Closest parcel to the pointer (the parcel under it when there is one), the closest point on its
+  // boundary, and the address / APN attributes derived from it.
+  async function resolve(mapPoint) {
+    const query = parcels.createQuery();
+    query.geometry = mapPoint;
+    query.spatialRelationship = "intersects";
+    query.outFields = PARCEL_FIELDS;
+    query.returnGeometry = true;
+    query.outSR = view.spatialReference;
+    let { features } = await parcels.queryFeatures(query);
+    if (!features.length) {
+      query.distance = SNAP_SEARCH_METERS;
+      query.units = "meters";
+      ({ features } = await parcels.queryFeatures(query));
+    }
+    let best = null;
+    for (const f of features) {
+      if (!f.geometry?.rings?.length) continue;
+      const boundary = new Polyline({ paths: f.geometry.rings, spatialReference: f.geometry.spatialReference });
+      const result = proximity.proximityGetNearestCoordinate(boundary, mapPoint);
+      if (!result?.coordinate) continue;
+      if (!best || result.distance < best.distance) best = { feature: f, coordinate: result.coordinate, distance: result.distance };
+    }
+    if (!best) return null;
+
+    const snapped = new Point({ x: best.coordinate.x, y: best.coordinate.y, spatialReference: view.spatialReference });
+    const geographic = webMercatorUtils.webMercatorToGeographic(snapped);
+    const a = best.feature.attributes;
+    const streetName = [clean(a.PreDir), clean(a.StreetName), clean(a.PostDir)].filter(Boolean).join(" ");
+    const attrs = {};
+    if (F.x) attrs[F.x] = round6(geographic.x);
+    if (F.y) attrs[F.y] = round6(geographic.y);
+    if (F.num) attrs[F.num] = a.SiteNumber === null || a.SiteNumber === undefined ? "" : String(a.SiteNumber);
+    if (F.name) attrs[F.name] = streetName;
+    if (F.type) attrs[F.type] = clean(a.StreetType);
+    if (F.city) attrs[F.city] = clean(a.City);
+    if (F.state) attrs[F.state] = clean(a.State);
+    if (F.apn) attrs[F.apn] = clean(a.APN);
+    if (zipField) attrs[zipField] = clean(a.Zip);
+    return { point: snapped, attrs };
+  }
+
+  async function lookupZip(apn) {
+    if (!apn) return "";
+    const query = parcels.createQuery();
+    query.where = `APN = '${apn.replace(/'/g, "''")}'`;
+    query.outFields = ["Zip"];
+    query.returnGeometry = false;
+    query.num = 1;
+    const { features } = await parcels.queryFeatures(query);
+    return clean(features[0]?.attributes?.Zip);
+  }
+
+  function assertEdit(results, label) {
+    const failed = results.find((r) => r && r.error);
+    if (failed) throw new Error(`${label} failed: ${failed.error.message || failed.error.name || "unknown error"}`);
+  }
+
+  // ---- edits ----
+  async function addPap(mapPoint) {
+    const resolved = await resolve(mapPoint);
+    if (!resolved) {
+      flash("No parcel found near that spot. Click closer to a parcel.", "warning");
+      return;
+    }
+    const attributes = { ...resolved.attrs };
+    if (F.status) attributes[F.status] = NOT_VALIDATED;
+    const result = await pap.applyEdits({ addFeatures: [new Graphic({ geometry: resolved.point, attributes })] });
+    assertEdit(result.addFeatureResults, "Adding the PAP");
+    const oid = result.addFeatureResults[0].objectId;
+    await refreshCache();
+    select(oid);
+  }
+
+  async function movePap(oid, cursorPoint) {
+    const resolved = await resolve(cursorPoint);
+    if (!resolved) {
+      flash("No parcel found near that spot. The PAP was not moved.", "warning");
+      select(oid);
+      return;
+    }
+    const attributes = { ...resolved.attrs, [oidField]: oid };
+    const result = await pap.applyEdits({ updateFeatures: [new Graphic({ geometry: resolved.point, attributes })] });
+    assertEdit(result.updateFeatureResults, "Moving the PAP");
+    await refreshCache();
+    select(oid);
+    flash("PAP moved. Address and APN were recalculated.", "success");
+  }
+
+  async function updateAttribute(field, value) {
+    if (selectedOid === null || !field) return;
+    const oid = selectedOid;
+    const result = await pap.applyEdits({
+      updateFeatures: [new Graphic({ attributes: { [oidField]: oid, [field]: value } })],
+    });
+    assertEdit(result.updateFeatureResults, "Saving the change");
+    const rec = cache.get(oid);
+    if (rec) rec.attrs[field] = value;
+    updateSummary();
+    if (field === F.status) updateStatusChip();
+  }
+
+  async function deleteSelected() {
+    if (selectedOid === null || busy) return;
+    const rec = cache.get(selectedOid);
+    if (!rec) return;
+    busy = true;
+    try {
+      const result = await pap.applyEdits({ deleteFeatures: [{ objectId: rec.oid }] });
+      assertEdit(result.deleteFeatureResults, "Deleting the PAP");
+      const attrs = { ...rec.attrs };
+      delete attrs[oidField];
+      undoStack.push({ x: rec.point.x, y: rec.point.y, attrs });
+      selectedOid = null;
+      setRing(null);
+      await refreshCache();
+      flash("PAP deleted. Press Ctrl+Z or Undo to bring it back.", "info");
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function undoDelete() {
+    if (!undoStack.length || busy) return;
+    busy = true;
+    try {
+      const item = undoStack[undoStack.length - 1];
+      const point = new Point({ x: item.x, y: item.y, spatialReference: view.spatialReference });
+      const result = await pap.applyEdits({ addFeatures: [new Graphic({ geometry: point, attributes: item.attrs })] });
+      assertEdit(result.addFeatureResults, "Restoring the PAP");
+      undoStack.pop();
+      const oid = result.addFeatureResults[0].objectId;
+      await refreshCache();
+      select(oid);
+      flash("PAP restored.", "success");
+    } finally {
+      busy = false;
+    }
+  }
+
+  function select(oid) {
+    selectedOid = oid !== null && cache.has(oid) ? oid : null;
+    setRing(selectedOid !== null ? cache.get(selectedOid).point : null);
+    renderPanel();
+  }
+
+  // ---- basemap switch ----
+  const switchMount = app.getMount("basemap-switch");
+  const basemapControl = el("calcite-segmented-control", { width: "full", scale: "m", label: "Basemap" });
+  const streetsItem = el("calcite-segmented-control-item", { value: "streets", text: "Streets" });
+  const imageryItem = el("calcite-segmented-control-item", { value: "imagery", text: "Imagery" });
+  basemapControl.append(streetsItem, imageryItem);
+  (styleMode === "imagery" ? imageryItem : streetsItem).setAttribute("checked", "");
+  const onBasemapChange = (event) => {
+    const mode = event.target.value === "imagery" ? "imagery" : "streets";
+    if (mode === styleMode) return;
+    app.map.basemap = Basemap.fromId(mode === "imagery" ? "satellite" : "streets-vector");
+    applyMapStyle(mode);
+  };
+  basemapControl.addEventListener("calciteSegmentedControlChange", onBasemapChange);
+  const switchLabel = el("calcite-label", { text: "Basemap" }, [basemapControl]);
+  switchMount.replaceChildren(el("div", { class: "pap-stack" }, [switchLabel]));
+  app.onCleanup(() => {
+    basemapControl.removeEventListener("calciteSegmentedControlChange", onBasemapChange);
+    switchMount.replaceChildren();
+  });
+
+  // ---- attribute panel ----
+  const panelMount = app.getMount("pap-panel");
+  const notice = el("calcite-notice", { scale: "s", icon: true, closable: true });
+  const noticeMessage = el("div", { slot: "message" });
+  notice.append(noticeMessage);
+
+  const howTo = el("calcite-notice", { open: true, kind: "info", icon: "information", scale: "s" }, [
+    el("div", { slot: "title", text: "How it works" }),
+    el("div", {
+      slot: "message",
+      text: "Click the map to add a PAP. It snaps to the closest parcel boundary and fills in the address and APN. Click a PAP to edit it, drag it to move it, press Delete to remove it.",
+    }),
+  ]);
+
+  const summaryChip = el("calcite-chip", { scale: "s", appearance: "outline-fill", text: "0 PAPs" });
+  const undoButton = el("calcite-button", { appearance: "outline", kind: "neutral", scale: "s", "icon-start": "undo", text: "Undo delete", disabled: true });
+  const toolbar = el("div", { class: "pap-row" }, [summaryChip, undoButton]);
+
+  const formTitle = el("h3", { class: "pap-title", text: "PAP" });
+  const statusChip = el("calcite-chip", { scale: "s", kind: "neutral", text: NOT_VALIDATED });
+  const statusControl = el("calcite-segmented-control", { width: "full", scale: "m", label: "Status" });
+  const notValidatedItem = el("calcite-segmented-control-item", { value: NOT_VALIDATED, text: NOT_VALIDATED });
+  const validatedItem = el("calcite-segmented-control-item", { value: VALIDATED, text: VALIDATED });
+  statusControl.append(notValidatedItem, validatedItem);
+
+  const inputs = {};
+  const listeners = [];
+  function field(key, label, attr, options = {}) {
+    const input = el("calcite-input-text", { scale: "m", placeholder: options.placeholder || "" });
+    if (options.readonly) input.setAttribute("read-only", "");
+    inputs[key] = { input, attr };
+    if (attr && !options.readonly) {
+      const handler = (event) => {
+        const value = clean(event.target.value);
+        const rec = cache.get(selectedOid);
+        if (!rec || clean(rec.attrs[attr]) === value) return;
+        updateAttribute(attr, value).catch((error) => flash(error.message, "danger"));
+      };
+      input.addEventListener("calciteInputTextChange", handler);
+      listeners.push(() => input.removeEventListener("calciteInputTextChange", handler));
+    }
+    return el("calcite-label", { text: label }, [input]);
+  }
+
+  const form = el("div", { class: "pap-form" }, [
+    el("div", { class: "pap-row" }, [formTitle, statusChip]),
+    el("calcite-label", { text: "Status" }, [statusControl]),
+    el("div", { class: "pap-grid" }, [
+      field("num", "Street number", F.num),
+      field("type", "Street type", F.type),
+    ]),
+    field("name", "Street name", F.name),
+    field("city", "City", F.city),
+    el("div", { class: "pap-grid" }, [
+      field("state", "State", F.state),
+      field("zip", "ZIP code", zipField, { readonly: !zipField }),
+    ]),
+    field("apn", "APN", F.apn),
+    el("div", { class: "pap-grid" }, [
+      field("x", "X (longitude)", F.x, { readonly: true }),
+      field("y", "Y (latitude)", F.y, { readonly: true }),
+    ]),
+  ]);
+  const zipNote = el("p", { class: "pap-hint", text: "" });
+  if (!zipField) {
+    zipNote.textContent = "ZIP is read from the parcel. The PAPs layer has no ZIP field yet, so it is shown but not saved.";
+    form.append(zipNote);
+  }
+  const deleteButton = el("calcite-button", { kind: "danger", appearance: "outline", width: "full", "icon-start": "trash", text: "Delete PAP" });
+  form.append(deleteButton);
+
+  const onStatusChange = (event) => {
+    const value = event.target.value;
+    const rec = cache.get(selectedOid);
+    if (!rec || !F.status || clean(rec.attrs[F.status]) === value) return;
+    updateAttribute(F.status, value).catch((error) => flash(error.message, "danger"));
+  };
+  statusControl.addEventListener("calciteSegmentedControlChange", onStatusChange);
+  const onDeleteClick = () => deleteSelected().catch((error) => flash(error.message, "danger"));
+  deleteButton.addEventListener("click", onDeleteClick);
+  const onUndoClick = () => undoDelete().catch((error) => flash(error.message, "danger"));
+  undoButton.addEventListener("click", onUndoClick);
+  const onNoticeClose = () => notice.removeAttribute("open");
+  notice.addEventListener("calciteNoticeClose", onNoticeClose);
+
+  panelMount.replaceChildren(el("div", { class: "pap-stack" }, [toolbar, notice, howTo, form]));
+  app.onCleanup(() => {
+    for (const off of listeners) off();
+    statusControl.removeEventListener("calciteSegmentedControlChange", onStatusChange);
+    deleteButton.removeEventListener("click", onDeleteClick);
+    undoButton.removeEventListener("click", onUndoClick);
+    notice.removeEventListener("calciteNoticeClose", onNoticeClose);
+    panelMount.replaceChildren();
+  });
+
+  function flash(message, kind = "info") {
+    noticeMessage.textContent = message;
+    notice.setAttribute("kind", kind);
+    notice.setAttribute("open", "");
+    const timer = setTimeout(() => {
+      notice.removeAttribute("open");
+      timers.delete(timer);
+    }, 6000);
+    timers.add(timer);
+  }
+  app.onCleanup(() => {
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+  });
+
+  function updateStatusChip() {
+    const rec = cache.get(selectedOid);
+    const status = clean(rec?.attrs[F.status]) || NOT_VALIDATED;
+    statusChip.textContent = status;
+    statusChip.setAttribute("kind", status === VALIDATED ? "success" : "warning");
+    statusControl.value = status;
+    (status === VALIDATED ? validatedItem : notValidatedItem).checked = true;
+  }
+
+  function updateSummary() {
+    const total = cache.size;
+    const validated = [...cache.values()].filter((r) => clean(r.attrs[F.status]) === VALIDATED).length;
+    summaryChip.textContent = `${total} PAP${total === 1 ? "" : "s"} · ${validated} validated`;
+    undoButton.disabled = undoStack.length === 0;
+    undoButton.textContent = undoStack.length > 1 ? `Undo delete (${undoStack.length})` : "Undo delete";
+  }
+
+  let zipRequest = 0;
+  function renderPanel() {
+    updateSummary();
+    const rec = selectedOid !== null ? cache.get(selectedOid) : null;
+    form.hidden = !rec;
+    howTo.hidden = !!rec;
+    if (!rec) return;
+    formTitle.textContent = `PAP ${rec.oid}`;
+    for (const { input, attr } of Object.values(inputs)) {
+      if (attr) input.value = rec.attrs[attr] === null || rec.attrs[attr] === undefined ? "" : String(rec.attrs[attr]);
+    }
+    if (!zipField) {
+      inputs.zip.input.value = "";
+      const current = ++zipRequest;
+      lookupZip(clean(rec.attrs[F.apn]))
+        .then((zip) => {
+          if (current === zipRequest) inputs.zip.input.value = zip;
+        })
+        .catch(() => {});
+    }
+    updateStatusChip();
+  }
+
+  // ---- gestures ----
+  app.actions.register("pap-map-click", async ({ event }) => {
+    const mapPoint =
+      event?.mapPoint || (typeof event?.x === "number" && typeof event?.y === "number" ? view.toMap({ x: event.x, y: event.y }) : null);
+    if (!mapPoint) return;
+    const screen = view.toScreen(mapPoint);
+    const hit = screen ? nearestPap(screen.x, screen.y) : null;
+    if (hit !== null) {
+      select(hit);
+      return;
+    }
+    if (busy) return;
+    busy = true;
+    try {
+      await addPap(mapPoint);
+    } catch (error) {
+      flash(error.message, "danger");
+      throw error;
+    } finally {
+      busy = false;
+    }
+  });
+
+  const dragHandle = view.on("drag", (event) => {
+    if (event.action === "start") {
+      if (busy) return;
+      const hit = nearestPap(event.origin.x, event.origin.y);
+      if (hit === null) return;
+      event.stopPropagation();
+      dragging = hit;
+      select(hit);
+      return;
+    }
+    if (dragging === null) return;
+    event.stopPropagation();
+    const cursor = view.toMap({ x: event.x, y: event.y });
+    if (event.action === "update") {
+      setRing(cursor);
+    } else if (event.action === "end") {
+      const oid = dragging;
+      dragging = null;
+      setRing(cursor);
+      busy = true;
+      movePap(oid, cursor)
+        .catch((error) => {
+          flash(error.message, "danger");
+          select(oid);
+        })
+        .finally(() => {
+          busy = false;
+        });
+    }
+  });
+  app.onCleanup(() => dragHandle.remove());
+
+  const onKeyDown = (event) => {
+    const path = event.composedPath ? event.composedPath() : [];
+    const typing = path.some((n) => {
+      const tag = n && n.tagName ? n.tagName.toUpperCase() : "";
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "CALCITE-INPUT-TEXT" || tag === "CALCITE-SELECT";
+    });
+    if (typing) return;
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (selectedOid === null) return;
+      event.preventDefault();
+      deleteSelected().catch((error) => flash(error.message, "danger"));
+    } else if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
+      if (!undoStack.length) return;
+      event.preventDefault();
+      undoDelete().catch((error) => flash(error.message, "danger"));
+    } else if (event.key === "Escape" && selectedOid !== null) {
+      select(null);
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+  app.onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+
+  app.onCleanup(() => {
+    view.popupEnabled = previousPopupEnabled;
+    app.map.remove(ringLayer);
+  });
+
+  // exposed for verification scripts
+  app.actions.register("pap-select", ({ oid }) => select(oid));
+  app.actions.register("pap-delete-selected", () => deleteSelected());
+  app.actions.register("pap-undo", () => undoDelete());
+  app.actions.register("pap-state", () => ({
+    selectedOid,
+    undo: undoStack.length,
+    count: cache.size,
+    zipField,
+    style: styleMode,
+  }));
+
+  await refreshCache();
+}

@@ -1,0 +1,44 @@
+[data-block-id="basemap-switch"] .pap-stack,
+[data-block-id="pap-panel"] .pap-stack {
+  display: grid;
+  gap: var(--app-gap, 12px);
+  min-width: 0;
+}
+
+[data-block-id="pap-panel"] .pap-form:not([hidden]) {
+  display: grid;
+  gap: var(--app-gap, 12px);
+  min-width: 0;
+}
+
+[data-block-id="pap-panel"] .pap-form[hidden],
+[data-block-id="pap-panel"] calcite-notice[hidden] {
+  display: none;
+}
+
+[data-block-id="pap-panel"] .pap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--app-gap, 12px);
+  min-width: 0;
+}
+
+[data-block-id="pap-panel"] .pap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--app-gap, 12px);
+}
+
+[data-block-id="pap-panel"] .pap-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+[data-block-id="pap-panel"] .pap-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--app-text-muted);
+}

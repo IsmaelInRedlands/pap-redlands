@@ -1,0 +1,23 @@
+{
+  "kind": "arcgis-nova-deployable-app",
+  "version": "0.2",
+  "generatedAt": "2026-12-07T04:56:28.000Z",
+  "title": "PAP Redlands",
+  "authMode": "oauth",
+  "entry": "index.html",
+  "sourceAppPath": "outputs/apps/2026-12-07T04-56-09-d302bcc4-73d2-4921-9569-16dc9f3b64cd/index.html",
+  "files": {
+    "app": "app.json",
+    "map": "map.json",
+    "runtime": "runtime/runtime.js",
+    "auth": "runtime/auth.js"
+  },
+  "sourceWorkspace": true,
+  "runtime": {
+    "build": "51306548ab5111cadd15f5315e4f15c7ba4e65d29c6d20271e37369537e44a88",
+    "sdkVersion": "5.2.4"
+  },
+  "portalUrl": "https://ismael.maps.arcgis.com",
+  "appId": "Hgdd4PRWZZc7dE2N",
+  "deploymentUrl": "https://ismaelinredlands.github.io/pap-redlands/"
+}

@@ -1,0 +1,137 @@
+{
+  "version": "0.5",
+  "kind": "app",
+  "generatedAt": "2026-12-07T04:56:09.190Z",
+  "item": {
+    "title": "PAP Redlands",
+    "subtitle": "Pedestrian Access Point digitizer"
+  },
+  "map": {
+    "type": "webmap",
+    "path": "./map.json"
+  },
+  "app": {
+    "template": "nova-app",
+    "preset": "map",
+    "showHeader": true,
+    "theme": {
+      "mode": "light"
+    },
+    "layout": {
+      "right": {
+        "hidden": false,
+        "width": "360px",
+        "title": "PAP editor",
+        "collapsed": false,
+        "blocks": [
+          {
+            "type": "customMount",
+            "id": "basemap-switch"
+          },
+          {
+            "type": "customMount",
+            "id": "pap-panel"
+          }
+        ]
+      }
+    },
+    "layoutMode": "docked",
+    "widgets": [
+      {
+        "id": "default-home",
+        "type": "home",
+        "slot": "top-left",
+        "config": {}
+      },
+      {
+        "id": "default-scale-bar",
+        "type": "scaleBar",
+        "slot": "bottom-left",
+        "config": {}
+      }
+    ],
+    "interactions": [],
+    "behaviors": [
+      {
+        "id": "pap-digitizer",
+        "label": "PAP digitizer",
+        "bundlePath": "./src/behaviors/pap-digitizer.js",
+        "sourceSha256": "1eb0b123420d22c2cdf7c208e4dc3d94dc65fca1a77a36f6eae5a86a3d6bbce9",
+        "modulePaths": [
+          "esri/Basemap",
+          "esri/Graphic",
+          "esri/geometry/Point",
+          "esri/geometry/Polyline",
+          "esri/geometry/operators/proximityOperator",
+          "esri/geometry/support/webMercatorUtils",
+          "esri/layers/GraphicsLayer"
+        ],
+        "config": {
+          "papLayerId": "1a24eeaad36-layer-3",
+          "parcelLayerId": "1a18f2b4cc1-layer-2"
+        },
+        "mounts": [
+          "basemap-switch",
+          "pap-panel"
+        ],
+        "ownedLayerIds": [],
+        "interactions": [
+          {
+            "id": "pap-map-click",
+            "trigger": {
+              "type": "map-click"
+            },
+            "actionId": "pap-map-click"
+          }
+        ],
+        "installedAt": "2026-12-07T05:16:05.742Z"
+      }
+    ]
+  },
+  "nova": {
+    "basename": "d302bcc4-73d2-4921-9569-16dc9f3b64cd",
+    "presentationMode": "app",
+    "appStylesheet": "src/styles/app.css",
+    "runtime": {
+      "build": "51306548ab5111cadd15f5315e4f15c7ba4e65d29c6d20271e37369537e44a88",
+      "revision": 55,
+      "sdkVersion": "5.2.4",
+      "files": {
+        "index.html": "cb7b80029eeb0349c7054d9d5a0bdff0ba7252acaec09939c921210b2cecaf87",
+        "runtime/runtime.js": "fb42d7990aaf5428ce8e747d7c26dd14e202d6ddcf648153e7d0433a717595bc",
+        "runtime/theme.js": "021d393948b25b63f69f7fe2c0f66c373a76161b68bad02af28ceae7f4349ab9",
+        "runtime/shell.css": "e0a4df80aacf1ab395bfab4b86d9ce73338449f84619d0dcfa63fcae988b6dfb",
+        "runtime/locale.js": "46349672319be1ac5d5dad8acc10db2b7f4798319ecdf314332aec6fa00bd3f2",
+        "runtime/auth.js": "b433b58887af6b32fdf83c76b12dabb1ef5f44caaaaa6e9639fbdaa457c2ffdd",
+        "nova-app.d.ts": "57166c0257bff32fe20f0870d6c92683eb2b15753f1e45c7f9ceee36da5097bf",
+        "nova-design.schema.json": "adec466c7735f9bb1929b68f1565a597c34981515064302c46614039b499c255"
+      }
+    },
+    "sources": {
+      "design/DESIGN.md": "bbaaf19016926ec133dd0bf907190ded9b9434cc1f8a961a388259c0553af7b2",
+      "design/manifest.json": "78624b9dacf3d0e584b383c05295b6d48a343ffb033b560360a29c0fed6a8e24",
+      "src/behaviors/pap-digitizer.js": "8af22e99ba1baf010e7e3ccd6aaeb3df0ff1ce5cb23c4ac9a2e429780942dd6b",
+      "src/styles/app.css": "ace4210501bc6054987f13733c7f90970971aad42abea8ac011bcbf6713306ab"
+    },
+    "ownedGraphicsLayerIds": [],
+    "origin": {
+      "portalUrl": "https://ismael.maps.arcgis.com",
+      "mapId": "output-7fbe8998-196f-477b-b9c0-d6e0018bda4f",
+      "mapName": "New Conversation",
+      "viewMode": "2d",
+      "capturedAt": "2026-12-07T04:56:28.000Z",
+      "sourceItem": {
+        "itemId": "dc2498da79fa4a0080a57321d5b6a77c",
+        "portalUrl": "https://ismael.maps.arcgis.com"
+      }
+    },
+    "sourceSelection": {
+      "mode": "all"
+    },
+    "unsupportedLayers": [],
+    "degradedFeatures": [],
+    "notes": [
+      "Opened from portal item dc2498da79fa4a0080a57321d5b6a77c at https://ismael.maps.arcgis.com/sharing/rest."
+    ]
+  }
+}
