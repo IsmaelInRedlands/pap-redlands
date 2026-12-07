@@ -102,7 +102,7 @@
         "runtime/theme.js": "021d393948b25b63f69f7fe2c0f66c373a76161b68bad02af28ceae7f4349ab9",
         "runtime/shell.css": "e0a4df80aacf1ab395bfab4b86d9ce73338449f84619d0dcfa63fcae988b6dfb",
         "runtime/locale.js": "46349672319be1ac5d5dad8acc10db2b7f4798319ecdf314332aec6fa00bd3f2",
-        "runtime/auth.js": "c812d8d513ea90bfab4dae1b4d1686630396b08e473e8754dc2bb153974d09ac",
+        "runtime/auth.js": "780d896ca613ceeff49dbc9763dc3f0e85da6320803988546bae7616b913d0ce",
         "nova-app.d.ts": "57166c0257bff32fe20f0870d6c92683eb2b15753f1e45c7f9ceee36da5097bf",
         "nova-design.schema.json": "adec466c7735f9bb1929b68f1565a597c34981515064302c46614039b499c255"
       }
