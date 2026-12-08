@@ -33,6 +33,9 @@ const VALIDATED = "Validated";
 const PARCEL_FIELDS = ["APN", "SiteNumber", "PreDir", "StreetName", "StreetType", "PostDir", "City", "State", "Zip"];
 const PICK_TOLERANCE_PX = 14;
 const SNAP_SEARCH_METERS = 25;
+// Hover inside this edge band to pan. The rate scales with the view, so it stays useful as users zoom.
+const EDGE_PAN_ZONE_PX = 84;
+const EDGE_PAN_MAX_RATE = 54;
 
 const clean = (v) => (v === null || v === undefined ? "" : String(v).trim());
 const round6 = (n) => Math.round(n * 1e6) / 1e6;
@@ -174,6 +177,75 @@ export default async function install(app) {
     ringLayer.removeAll();
     if (point) ringLayer.add(new Graphic({ geometry: point, symbol: ringSymbol }));
   }
+
+  // ---- hover edge-pan ----
+  // This operates only while the pointer is within the map's outer 42 pixels.
+  // A short cadence keeps the map responsive without queuing navigation animations.
+  let edgePointer = null;
+  let edgePanTimer = null;
+  let edgePanInFlight = false;
+  function edgePanVector(x, y) {
+    const zone = EDGE_PAN_ZONE_PX;
+    const horizontal = x < zone ? -(zone - x) / zone : x > view.width - zone ? (x - (view.width - zone)) / zone : 0;
+    const vertical = y < zone ? (zone - y) / zone : y > view.height - zone ? -(y - (view.height - zone)) / zone : 0;
+    return { x: Math.max(-1, Math.min(1, horizontal)), y: Math.max(-1, Math.min(1, vertical)) };
+  }
+  function stopEdgePan() {
+    edgePointer = null;
+    if (edgePanTimer !== null) {
+      clearInterval(edgePanTimer);
+      edgePanTimer = null;
+    }
+  }
+  async function performEdgePan(pointer) {
+    if (!pointer || edgePanInFlight || view.width <= 0 || view.height <= 0) return false;
+    const direction = edgePanVector(pointer.x, pointer.y);
+    if (!direction.x && !direction.y) return false;
+    const extent = view.extent;
+    if (!extent) return false;
+    const rate = EDGE_PAN_MAX_RATE * Math.max(Math.abs(direction.x), Math.abs(direction.y));
+    const target = extent.clone().offset(
+      direction.x * extent.width * rate / Math.max(view.width, 1),
+      direction.y * extent.height * rate / Math.max(view.height, 1),
+    );
+    edgePanInFlight = true;
+    try {
+      await view.goTo({ center: target.center, scale: view.scale }, { animate: false });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      edgePanInFlight = false;
+    }
+  }
+  function startEdgePan() {
+    if (edgePanTimer !== null) return;
+    edgePanTimer = setInterval(() => {
+      if (!edgePointer) return;
+      performEdgePan(edgePointer).then((moved) => {
+        if (!moved && !edgePanVector(edgePointer.x, edgePointer.y).x && !edgePanVector(edgePointer.x, edgePointer.y).y) stopEdgePan();
+      });
+    }, 100);
+  }
+  const edgeMoveHandle = view.on("pointer-move", (event) => {
+    if (dragging !== null) {
+      stopEdgePan();
+      return;
+    }
+    const direction = edgePanVector(event.x, event.y);
+    if (!direction.x && !direction.y) {
+      stopEdgePan();
+      return;
+    }
+    edgePointer = { x: event.x, y: event.y };
+    startEdgePan();
+  });
+  const edgeLeaveHandle = view.on("pointer-leave", stopEdgePan);
+  app.onCleanup(() => {
+    stopEdgePan();
+    edgeMoveHandle.remove();
+    edgeLeaveHandle.remove();
+  });
 
   // ---- data helpers ----
   async function refreshCache() {
