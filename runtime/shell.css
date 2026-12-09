@@ -1583,21 +1583,23 @@ body:not(.app-map-presentation) .esri-widget__table tr:nth-child(2n) { backgroun
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius);
 }
-.app-assistant-widget > arcgis-assistant { flex: 1 1 0; min-height: 0; height: auto; }
+.app-assistant-widget > arcgis-assistant {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  container-type: size;
+  --calcite-text-area-max-height: clamp(4rem, 42cqh, 16.25rem);
+}
+.app-assistant-deferred {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  padding: var(--calcite-spacing-md);
+}
 .app-assistant-widget > p { flex: none; margin: 0; padding: 12px; }
 .app-assistant-widget > calcite-button { flex: none; }
-.app-assistant-widget[data-assistant-settings] > :not(.app-assistant-settings):not(.app-assistant-heading) { display: none; }
-.app-assistant-heading:not([hidden]) { display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
-.app-assistant-heading > h2 { margin: 0; font-size: 1rem; }
-.app-assistant-settings:not([hidden]) { display: grid; align-content: start; gap: 12px; padding: 12px; }
-.app-assistant-settings h2, .app-assistant-settings p { margin: 0; }
-.app-assistant-settings h2 { font-size: 1rem; }
-.app-assistant-settings textarea { box-sizing: border-box; width: 100%; resize: vertical; font: inherit; color: var(--app-text); background: var(--app-surface); border: 1px solid var(--app-border); }
-.app-assistant-settings textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.app-assistant-settings-open { flex: none; margin-inline-start: auto; }
-.app-assistant-settings-open + .app-region-fold { margin-left: 0; }
-.app-page-section-title:has(> .app-assistant-settings-open) { display: flex; align-items: center; gap: 6px; }
-.app-region[data-collapsed] > .app-region-title > .app-assistant-settings-open { display: none; }
 .app-assistant-interrupt { display: grid; gap: 12px; padding: 12px; border-block-start: 1px solid var(--app-border); }
 .app-assistant-interrupt-heading { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
 .app-assistant-interrupt-message { min-width: 0; max-height: min(40dvh, 18rem); overflow: auto; overflow-wrap: anywhere; }

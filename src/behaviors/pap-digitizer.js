@@ -53,7 +53,7 @@ function el(tag, props = {}, children = []) {
 }
 
 export default async function install(app) {
-  const [Graphic, GraphicsLayer, Polyline, Point, Basemap, webMercatorUtils, proximity] = await Promise.all([
+  const [Graphic, GraphicsLayer, Polyline, Point, Basemap, webMercatorUtils, proximity, Polygon] = await Promise.all([
     app.import("esri/Graphic"),
     app.import("esri/layers/GraphicsLayer"),
     app.import("esri/geometry/Polyline"),
@@ -61,6 +61,7 @@ export default async function install(app) {
     app.import("esri/Basemap"),
     app.import("esri/geometry/support/webMercatorUtils"),
     app.import("esri/geometry/operators/proximityOperator"),
+    app.import("esri/geometry/Polygon"),
   ]);
 
   const view = app.view;
@@ -90,6 +91,9 @@ export default async function install(app) {
   let selectedOid = null;
   let busy = false;
   let dragging = null;
+  let multi = []; // object ids selected with the Ctrl + drag lasso
+  let lasso = null; // { points: [[x, y], ...], last: { x, y } } while the freehand shape is drawn
+  let ctrlHeld = false;
   let styleMode = "streets";
   const timers = new Set();
 
@@ -177,6 +181,40 @@ export default async function install(app) {
     ringLayer.removeAll();
     if (point) ringLayer.add(new Graphic({ geometry: point, symbol: ringSymbol }));
   }
+  function setRings(points) {
+    ringLayer.removeAll();
+    for (const point of points) ringLayer.add(new Graphic({ geometry: point, symbol: ringSymbol }));
+  }
+
+  // freehand selection shape (runtime only)
+  const lassoLayer = new GraphicsLayer({ title: "PAP lasso", listMode: "hide" });
+  app.map.add(lassoLayer);
+  const lassoFill = {
+    type: "simple-fill",
+    color: [0, 200, 255, 0.18],
+    outline: { color: [0, 200, 255, 1], width: 2, style: "dash" },
+  };
+  const lassoLine = { type: "simple-line", color: [0, 200, 255, 1], width: 2, style: "dash" };
+  function drawLasso() {
+    lassoLayer.removeAll();
+    if (!lasso || lasso.points.length < 2) return;
+    const sr = view.spatialReference;
+    if (lasso.points.length < 3) {
+      lassoLayer.add(new Graphic({ geometry: new Polyline({ paths: [lasso.points], spatialReference: sr }), symbol: lassoLine }));
+      return;
+    }
+    const ring = [...lasso.points, lasso.points[0]];
+    lassoLayer.add(new Graphic({ geometry: new Polygon({ rings: [ring], spatialReference: sr }), symbol: lassoFill }));
+  }
+  function pointInRing(x, y, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
 
   // ---- hover edge-pan ----
   // This operates only while the pointer is within the map's outer 42 pixels.
@@ -228,7 +266,7 @@ export default async function install(app) {
     }, 100);
   }
   const edgeMoveHandle = view.on("pointer-move", (event) => {
-    if (dragging !== null) {
+    if (dragging !== null || lasso !== null) {
       stopEdgePan();
       return;
     }
@@ -420,9 +458,58 @@ export default async function install(app) {
   }
 
   function select(oid) {
+    multi = [];
     selectedOid = oid !== null && cache.has(oid) ? oid : null;
     setRing(selectedOid !== null ? cache.get(selectedOid).point : null);
     renderPanel();
+  }
+
+  function selectMany(oids) {
+    multi = oids.filter((oid) => cache.has(oid));
+    selectedOid = null;
+    setRings(multi.map((oid) => cache.get(oid).point));
+    renderPanel();
+  }
+
+  // Ends the Ctrl + drag freehand shape and selects the PAPs inside it.
+  function finishLasso(points) {
+    lassoLayer.removeAll();
+    if (!points || points.length < 3) {
+      flash("Draw a larger shape around the PAPs to select them.", "warning");
+      return [];
+    }
+    const ring = [...points, points[0]];
+    const inside = [];
+    for (const rec of cache.values()) {
+      if (pointInRing(rec.point.x, rec.point.y, ring)) inside.push(rec.oid);
+    }
+    if (!inside.length) {
+      flash("No PAPs inside that shape.", "warning");
+      select(null);
+      return [];
+    }
+    selectMany(inside);
+    return inside;
+  }
+
+  // Applies a status to every PAP selected with the lasso, then clears the selection.
+  async function applyStatusToMany(status) {
+    if (!multi.length || !F.status || busy) return;
+    busy = true;
+    try {
+      const oids = [...multi];
+      const result = await pap.applyEdits({
+        updateFeatures: oids.map((oid) => new Graphic({ attributes: { [oidField]: oid, [F.status]: status } })),
+      });
+      assertEdit(result.updateFeatureResults, "Saving the status");
+      multi = [];
+      selectedOid = null;
+      setRing(null);
+      await refreshCache();
+      flash(`${oids.length} PAP${oids.length === 1 ? "" : "s"} set to ${status}.`, "success");
+    } finally {
+      busy = false;
+    }
   }
 
   // ---- basemap switch ----
@@ -453,10 +540,19 @@ export default async function install(app) {
 
   const howTo = el("calcite-notice", { open: true, kind: "info", icon: "information", scale: "s" }, [
     el("div", { slot: "title", text: "How it works" }),
-    el("div", {
-      slot: "message",
-      text: "Click the map to add a PAP. It snaps to the closest parcel boundary and fills in the address and APN. Click a PAP to edit it, drag it to move it, press Delete to remove it.",
-    }),
+    el("div", { slot: "message" }, [
+      el(
+        "ul",
+        { class: "pap-howto" },
+        [
+          "Click the map to add a PAP. It snaps to the closest parcel boundary and fills in the address and APN.",
+          "Click a PAP to edit it.",
+          "Drag a PAP to move it.",
+          "Press Delete to remove the selected PAP.",
+          "Hold Ctrl and drag to draw a shape around several PAPs, then set their status together.",
+        ].map((text) => el("li", { text })),
+      ),
+    ]),
   ]);
 
   const summaryChip = el("calcite-chip", { scale: "s", appearance: "outline-fill", text: "0 PAPs" });
@@ -473,9 +569,10 @@ export default async function install(app) {
   function field(key, label, attr, options = {}) {
     const input = el("calcite-input-text", { scale: "s", placeholder: options.placeholder || "" });
     if (options.readonly) input.setAttribute("read-only", "");
-    inputs[key] = { input, attr };
+    inputs[key] = { input, attr, baseReadonly: !!options.readonly };
     if (attr && !options.readonly) {
       const handler = (event) => {
+        if (multi.length) return;
         const value = clean(event.target.value);
         const rec = cache.get(selectedOid);
         if (!rec || clean(rec.attrs[attr]) === value) return;
@@ -487,7 +584,13 @@ export default async function install(app) {
     return el("calcite-label", { text: label, scale: "s" }, [input]);
   }
 
+  const multiNote = el("calcite-notice", { open: true, kind: "brand", icon: "selection", scale: "s", hidden: true }, [
+    el("div", { slot: "message", text: "" }),
+  ]);
+  const multiNoteMessage = multiNote.querySelector('[slot="message"]');
+
   const form = el("div", { class: "pap-form" }, [
+    multiNote,
     el("calcite-label", { text: "Status", scale: "s" }, [statusControl]),
     el("div", { class: "pap-grid" }, [
       field("num", "Street number", F.num),
@@ -511,6 +614,10 @@ export default async function install(app) {
 
   const onStatusChange = (event) => {
     const value = event.target.value;
+    if (multi.length) {
+      applyStatusToMany(value).catch((error) => flash(error.message, "danger"));
+      return;
+    }
     const rec = cache.get(selectedOid);
     if (!rec || !F.status || clean(rec.attrs[F.status]) === value) return;
     updateAttribute(F.status, value).catch((error) => flash(error.message, "danger"));
@@ -563,9 +670,51 @@ export default async function install(app) {
     undoButton.textContent = undoStack.length > 1 ? `Undo delete (${undoStack.length})` : "Undo delete";
   }
 
+  // Several PAPs selected with the lasso: every field is read-only except Status.
+  function renderMultiPanel() {
+    const recs = multi.map((oid) => cache.get(oid)).filter(Boolean);
+    form.hidden = false;
+    howTo.hidden = true;
+    deleteButton.hidden = true;
+    zipRequest += 1;
+    multiNote.hidden = false;
+    multiNoteMessage.textContent = `${recs.length} PAP${recs.length === 1 ? "" : "s"} selected. Only Status can be changed; the change applies to all of them and clears the selection.`;
+    for (const { input, attr } of Object.values(inputs)) {
+      input.setAttribute("read-only", "");
+      if (!attr) {
+        input.value = "";
+        input.placeholder = "";
+        continue;
+      }
+      const values = new Set(recs.map((r) => clean(r.attrs[attr])));
+      input.value = values.size === 1 ? [...values][0] : "";
+      input.placeholder = values.size === 1 ? "" : "Multiple values";
+    }
+    if (!zipField) {
+      inputs.zip.input.value = "";
+      inputs.zip.input.placeholder = "";
+    }
+    const statuses = new Set(recs.map((r) => clean(r.attrs[F.status]) || NOT_VALIDATED));
+    const common = statuses.size === 1 ? [...statuses][0] : null;
+    notValidatedItem.checked = common === NOT_VALIDATED;
+    validatedItem.checked = common === VALIDATED;
+    if (common === null) statusControl.value = "";
+  }
+
   let zipRequest = 0;
   function renderPanel() {
     updateSummary();
+    if (multi.length) {
+      renderMultiPanel();
+      return;
+    }
+    multiNote.hidden = true;
+    deleteButton.hidden = false;
+    for (const { input, attr, baseReadonly } of Object.values(inputs)) {
+      input.placeholder = "";
+      if (baseReadonly) input.setAttribute("read-only", "");
+      else input.removeAttribute("read-only");
+    }
     const rec = selectedOid !== null ? cache.get(selectedOid) : null;
     form.hidden = !rec;
     howTo.hidden = !!rec;
@@ -590,6 +739,7 @@ export default async function install(app) {
     const mapPoint =
       event?.mapPoint || (typeof event?.x === "number" && typeof event?.y === "number" ? view.toMap({ x: event.x, y: event.y }) : null);
     if (!mapPoint) return;
+    if (event?.native?.ctrlKey || event?.native?.metaKey) return; // Ctrl is reserved for the lasso
     const screen = view.toScreen(mapPoint);
     const hit = screen ? nearestPap(screen.x, screen.y) : null;
     if (hit !== null) {
@@ -609,6 +759,35 @@ export default async function install(app) {
   });
 
   const dragHandle = view.on("drag", (event) => {
+    // Hold Ctrl and drag to draw a freehand shape that selects the PAPs inside it.
+    if (event.action === "start" && lasso === null && dragging === null && !busy) {
+      if (ctrlHeld || event.native?.ctrlKey || event.native?.metaKey) {
+        event.stopPropagation();
+        stopEdgePan();
+        select(null);
+        const origin = view.toMap({ x: event.origin.x, y: event.origin.y });
+        const current = view.toMap({ x: event.x, y: event.y });
+        lasso = { points: [[origin.x, origin.y], [current.x, current.y]], last: { x: event.x, y: event.y } };
+        drawLasso();
+        return;
+      }
+    }
+    if (lasso !== null) {
+      event.stopPropagation();
+      if (event.action === "update") {
+        if (Math.hypot(event.x - lasso.last.x, event.y - lasso.last.y) >= 3) {
+          const p = view.toMap({ x: event.x, y: event.y });
+          lasso.points.push([p.x, p.y]);
+          lasso.last = { x: event.x, y: event.y };
+          drawLasso();
+        }
+      } else if (event.action === "end") {
+        const points = lasso.points;
+        lasso = null;
+        finishLasso(points);
+      }
+      return;
+    }
     if (event.action === "start") {
       if (busy) return;
       const hit = nearestPap(event.origin.x, event.origin.y);
@@ -640,7 +819,21 @@ export default async function install(app) {
   });
   app.onCleanup(() => dragHandle.remove());
 
+  const onKeyUp = (event) => {
+    if (event.key === "Control" || event.key === "Meta") ctrlHeld = false;
+  };
+  const onWindowBlur = () => {
+    ctrlHeld = false;
+  };
+  document.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
+  app.onCleanup(() => {
+    document.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onWindowBlur);
+  });
+
   const onKeyDown = (event) => {
+    if (event.key === "Control" || event.key === "Meta") ctrlHeld = true;
     const path = event.composedPath ? event.composedPath() : [];
     const typing = path.some((n) => {
       const tag = n && n.tagName ? n.tagName.toUpperCase() : "";
@@ -655,8 +848,13 @@ export default async function install(app) {
       if (!undoStack.length) return;
       event.preventDefault();
       undoDelete().catch((error) => flash(error.message, "danger"));
-    } else if (event.key === "Escape" && selectedOid !== null) {
-      select(null);
+    } else if (event.key === "Escape") {
+      if (lasso !== null) {
+        lasso = null;
+        lassoLayer.removeAll();
+      } else if (selectedOid !== null || multi.length) {
+        select(null);
+      }
     }
   };
   document.addEventListener("keydown", onKeyDown);
@@ -665,6 +863,7 @@ export default async function install(app) {
   app.onCleanup(() => {
     view.popupEnabled = previousPopupEnabled;
     app.map.remove(ringLayer);
+    app.map.remove(lassoLayer);
   });
 
   // exposed for verification scripts
@@ -672,6 +871,7 @@ export default async function install(app) {
   app.actions.register("pap-delete-selected", () => deleteSelected());
   app.actions.register("pap-undo", () => undoDelete());
   app.actions.register("pap-state", () => ({
+    multi: [...multi],
     selectedOid,
     undo: undoStack.length,
     count: cache.size,

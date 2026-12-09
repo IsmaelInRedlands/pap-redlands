@@ -563,7 +563,7 @@
 
   // src/protocol/app-version.ts
   var MIN_READABLE_APP_VERSION = "0.3";
-  var APP_VERSION = "0.5";
+  var APP_VERSION = "0.6";
   function appVersionStanding(value) {
     if (value === APP_VERSION) return "current";
     if (typeof value !== "string" || !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u.test(value)) {
@@ -814,13 +814,7 @@
   }
 
   // ../nova-types/src/app-runtime.ts
-  var APP_RUNTIME_COMMAND_TIMING = {
-    mainResponseTimeoutMs: 1e4,
-    rendererQueueTimeoutMs: 8e3,
-    frameQueueTimeoutMs: 8e3,
-    // Parallel workflow startup, then source, cached and regenerated native attempts, then readiness.
-    assistantProbeTimeoutMs: 125e3
-  };
+  var APP_ASSISTANT_STARTUP_TIMEOUT_MS = 125e3;
   var APP_RUNTIME_SCRIPT_TIMING = {
     defaultTimeoutMs: 3e4,
     maxTimeoutMs: 6e4
@@ -1271,9 +1265,115 @@
   }
 
   // src/protocol/app-layout.ts
+  function findAppBlock(app, blockId) {
+    var _a, _b;
+    for (const region of ["header", "left", "right", "footer"]) {
+      const block2 = (_a = app.layout[region]) == null ? void 0 : _a.blocks.find(({ id }) => id === blockId);
+      if (block2) return { region, block: block2 };
+    }
+    const block = (_b = app.floatingAssistantBlocks) == null ? void 0 : _b.find(({ id }) => id === blockId);
+    return block && { region: "floatingAssistant", block };
+  }
+  function assistantBlocks(app) {
+    var _a;
+    return [
+      ...Object.values(app.layout).flatMap(
+        (region) => {
+          var _a2;
+          return (_a2 = region == null ? void 0 : region.blocks.filter((block) => block.type === "assistant")) != null ? _a2 : [];
+        }
+      ),
+      ...(_a = app.floatingAssistantBlocks) != null ? _a : []
+    ];
+  }
+  function reconcileAssistantBlocks(app, previous = app) {
+    var _a, _b, _c, _d;
+    const existing = new Map(assistantBlocks(previous).map((block) => [block.widgetId, block]));
+    const wasFloating = new Set((_a = previous.floatingAssistantBlocks) == null ? void 0 : _a.map(({ widgetId }) => widgetId));
+    const floating = new Map((_b = app.floatingAssistantBlocks) == null ? void 0 : _b.map((block) => [block.widgetId, block]));
+    const reserved = /* @__PURE__ */ new Map();
+    for (const widget of app.widgets) {
+      const block = widget.type === "assistant" ? (_c = existing.get(widget.id)) != null ? _c : floating.get(widget.id) : void 0;
+      if (block) reserved.set(block.id, widget.id);
+    }
+    const occupied = /* @__PURE__ */ new Set([
+      ...reserved.keys(),
+      ...app.widgets.map(({ id }) => id),
+      ...Object.values(app.layout).flatMap((region) => {
+        var _a2;
+        return (_a2 = region == null ? void 0 : region.blocks.map(({ id }) => id)) != null ? _a2 : [];
+      })
+    ]);
+    const allocate = (preferred) => {
+      let id = preferred;
+      for (let index = 2; occupied.has(id); index++) {
+        const suffix = `-${index}`;
+        id = `${preferred.slice(0, 80 - suffix.length)}${suffix}`;
+      }
+      occupied.add(id);
+      return id;
+    };
+    const docked = /* @__PURE__ */ new Set();
+    const renamed = /* @__PURE__ */ new Map();
+    for (const region of Object.values(app.layout)) {
+      if (!region) continue;
+      region.blocks = region.blocks.map((block) => {
+        const widgetId = block.type === "assistant" ? block.widgetId : void 0;
+        if (widgetId) docked.add(widgetId);
+        const before = widgetId ? existing.get(widgetId) : void 0;
+        if (before && (before.id !== block.id || wasFloating.has(before.widgetId))) {
+          if (before.id !== block.id) renamed.set(block.id, before.id);
+          return { ...before, ...block, id: before.id };
+        }
+        if (block.type === "assistant" && block.title === void 0 && (before == null ? void 0 : before.title) !== void 0)
+          return { ...block, title: before.title };
+        const owner = reserved.get(block.id);
+        if (!owner || owner === widgetId) return block;
+        const id = allocate(block.id);
+        renamed.set(block.id, id);
+        return { ...block, id };
+      });
+    }
+    const blocks = [];
+    for (const widget of app.widgets) {
+      if (widget.type !== "assistant" || docked.has(widget.id)) continue;
+      let block = (_d = floating.get(widget.id)) != null ? _d : existing.get(widget.id);
+      if (!block) {
+        block = {
+          id: allocate(`${widget.id.slice(0, 74)}-block`),
+          type: "assistant",
+          widgetId: widget.id,
+          ...widget.title ? { title: widget.title } : {}
+        };
+      }
+      blocks.push(block);
+    }
+    if (blocks.length) app.floatingAssistantBlocks = blocks;
+    else delete app.floatingAssistantBlocks;
+    app.page = remapPageBlockIds(app.page, renamed);
+    return renamed;
+  }
+  function remapPageBlockIds(page, renamed) {
+    if (!page || !renamed.size) return page;
+    const placement = (item) => item.type === "block" && renamed.has(item.blockId) ? { ...item, blockId: renamed.get(item.blockId) } : item;
+    return {
+      ...page,
+      sections: page.sections.map((section) => ({
+        ...section,
+        items: section.items.map(
+          (item) => item.type === "group" ? { ...item, items: item.items.map(placement) } : placement(item)
+        )
+      }))
+    };
+  }
   function appLayoutMode(app) {
     var _a;
     return (_a = app.layoutMode) != null ? _a : app.preset === "immersive" ? "floating" : "docked";
+  }
+  function appRegionHeading(region, defaultAssistantTitle) {
+    var _a, _b;
+    const first = region.blocks[0];
+    return (_b = region.title) != null ? _b : region.blocks.length === 1 && (first == null ? void 0 : first.type) === "assistant" ? (_a = first.title) != null ? _a : defaultAssistantTitle : void 0;
   }
   function appBannerVisible(app, presentationMode) {
     if (presentationMode === "map") return false;
@@ -1369,55 +1469,6 @@
     light: "#007ac2",
     dark: "#009af2"
   };
-
-  // src/frame/assistant/assistant-module.ts
-  var runtimes = /* @__PURE__ */ new WeakMap();
-  async function loadAssistantRuntime(resources, path = "./runtime/assistant-runtime.js") {
-    let runtime = runtimes.get(resources);
-    if (!runtime) {
-      runtime = (async () => {
-        const url = new URL(path, document.baseURI).href;
-        const adapter = await import(
-          /* @vite-ignore */
-          url
-        );
-        const modules = { ...resources.modules };
-        await Promise.all(
-          adapter.SDK_MODULE_IDS.map(async (id) => {
-            if (id in modules) return;
-            if (!resources.moduleLoader) throw new Error("The ArcGIS module loader is unavailable.");
-            modules[id] = await resources.moduleLoader(id);
-          })
-        );
-        return await adapter.initializeAssistantRuntime(modules);
-      })();
-      runtimes.set(resources, runtime);
-    }
-    try {
-      return await runtime;
-    } catch (error) {
-      if (runtimes.get(resources) === runtime) runtimes.delete(resources);
-      throw error;
-    }
-  }
-  var featureLayerInstances = /* @__PURE__ */ new WeakMap();
-  var nextFeatureLayerInstance = 0;
-  function featureLayerKey({ map }) {
-    var _a, _b, _c;
-    return JSON.stringify(
-      ((_c = (_b = (_a = map == null ? void 0 : map.allLayers) == null ? void 0 : _a.toArray) == null ? void 0 : _b.call(_a)) != null ? _c : []).filter((layer) => layer.type === "feature").map((layer) => {
-        var _a2;
-        const instance = (_a2 = featureLayerInstances.get(layer)) != null ? _a2 : ++nextFeatureLayerInstance;
-        featureLayerInstances.set(layer, instance);
-        return [layer.id, instance];
-      }).sort()
-    );
-  }
-  async function getLocalEmbeddingResource(resources, signal, options) {
-    const runtime = await loadAssistantRuntime(resources, options.verificationAdapter);
-    signal.throwIfAborted();
-    return await runtime.prepareLocalEmbeddings(resources, signal, options);
-  }
 
   // src/frame/markdown.ts
   var TABLE_DELIMITER = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/u;
@@ -1608,10 +1659,11 @@
     back: "Back",
     cancel: "Cancel",
     other: "Other",
-    aiChat: "AI Chat",
-    expandAiChat: "Open AI Chat",
-    collapseAiChat: "Collapse AI Chat",
+    aiChat: "Chat",
+    expandAiChat: "Open Chat",
+    collapseAiChat: "Collapse Chat",
     assistantLoading: "Loading AI Chat...",
+    assistantSend: "Ask",
     assistantError: "AI Chat could not load: {message}",
     assistantMetadataError: "The agent item metadata could not be refreshed. Check Portal access and retry.",
     assistantDownloadError: "File could not be downloaded: {message}",
@@ -1619,13 +1671,6 @@
     assistantWorkflowsUnavailable: "{count} Agent Builder agent(s) could not start. Check the source Portal sign-in and item access, then retry.",
     aiChatNoAgentsAvailable: "No agents are available. Check your ArcGIS AI access and retry, or configure an Agent Builder agent.",
     assistantRetry: "Retry AI Chat",
-    assistantSettings: "AI Chat settings",
-    assistantInstruction: "Additional instructions",
-    assistantInstructionHelp: "Describe how the assistants should work together (up to {limit} characters). Leave blank to use the default behavior. Saving starts a new conversation and cancels any in-progress work in AI Chat.",
-    assistantSaveInstruction: "Save and restart chat",
-    assistantInstructionTooLong: "Use {limit} characters or fewer.",
-    assistantInstructionSaving: "Saving instructions…",
-    assistantInstructionSaveError: "Instructions could not be saved. Try again or reopen Preview.",
     assistantNativeInstructionUnavailable: "The map assistants could not load the additional instructions.",
     assistantAgentRegistrationUnavailable: "AI Chat could not register its assistants.",
     assistantApprove: "Approve",
@@ -1697,20 +1742,14 @@
     "zh-CN": {
       ...EN_US_MESSAGES,
       back: "返回",
-      expandAiChat: "打开 AI Chat",
-      collapseAiChat: "收起 AI Chat",
+      expandAiChat: "打开 Chat",
+      collapseAiChat: "收起 Chat",
       assistantLoading: "正在加载 AI Chat…",
+      assistantSend: "提问",
       assistantError: "无法加载 AI Chat：{message}",
       assistantWorkflowsUnavailable: "有 {count} 个 Agent Builder 智能体无法启动。请检查来源 Portal 的登录状态和内容访问权限后重试。",
       aiChatNoAgentsAvailable: "没有可用的智能体。请检查 ArcGIS AI 权限后重试，或配置 Agent Builder 智能体。",
       assistantRetry: "重试 AI Chat",
-      assistantSettings: "AI Chat 设置",
-      assistantInstruction: "追加指令",
-      assistantInstructionHelp: "说明各助手应如何协作，最多 {limit} 个字符。留空则使用默认行为。保存会结束当前会话、取消进行中的操作，并开始新会话。",
-      assistantSaveInstruction: "保存并开始新会话",
-      assistantInstructionTooLong: "请输入不超过 {limit} 个字符的指令。",
-      assistantInstructionSaving: "正在保存指令…",
-      assistantInstructionSaveError: "未能保存指令。请重试或重新打开预览。",
       assistantNativeInstructionUnavailable: "地图助手无法加载追加指令。",
       assistantAgentRegistrationUnavailable: "AI Chat 无法注册助手。"
     }
@@ -1719,6 +1758,23 @@
   // src/frame/runtime-messages.ts
   function runtimeText(key, parameters = {}) {
     return formatMessage(RUNTIME_MESSAGES, EN_US_MESSAGES, key, parameters);
+  }
+
+  // src/frame/same-value.ts
+  function sameValue(left, right) {
+    if (left === right) {
+      return true;
+    }
+    if (typeof left !== "object" || typeof right !== "object" || !left || !right) {
+      return false;
+    }
+    if (Array.isArray(left) || Array.isArray(right)) {
+      return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => sameValue(item, right[index]));
+    }
+    const leftRecord = left;
+    const rightRecord = right;
+    const keys = /* @__PURE__ */ new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)]);
+    return [...keys].every((key) => sameValue(leftRecord[key], rightRecord[key]));
   }
 
   // src/frame/blocks.ts
@@ -1760,6 +1816,19 @@
     heading.appendChild(label);
     card.appendChild(heading);
   }
+  function patchAssistantBlockTitle(node, previous, next) {
+    var _a, _b;
+    if (previous.type !== "assistant" || next.type !== "assistant" || !sameValue({ ...previous, title: next.title }, next)) {
+      return false;
+    }
+    const label = node.querySelector(
+      ":scope > .app-block-title > .app-block-title-text"
+    );
+    if (!label) return false;
+    label.textContent = label.title = (_a = next.title) != null ? _a : runtimeText("aiChat");
+    (_b = node.querySelector(":scope > .app-assistant-mount > .app-assistant-widget")) == null ? void 0 : _b.setAttribute("aria-label", label.textContent);
+    return true;
+  }
   function createIcon(icon, scale = "s") {
     const node = element("calcite-icon", "app-icon");
     node.setAttribute("icon", icon);
@@ -1786,11 +1855,11 @@
     card.appendChild(status);
   }
   function renderBlock(block, surface = "card") {
-    var _a;
+    var _a, _b;
     const card = blockCard(block, surface);
     switch (block.type) {
       case "assistant": {
-        appendTitle(card, runtimeText("aiChat"), block.icon);
+        appendTitle(card, (_a = block.title) != null ? _a : runtimeText("aiChat"), block.icon);
         const mount = element("div", "app-assistant-mount");
         mount.dataset.assistantWidget = block.widgetId;
         card.appendChild(mount);
@@ -1842,7 +1911,7 @@
         const mount = element("div", "app-code-mount");
         mount.id = `app-mount-${block.id}`;
         mount.setAttribute("data-app-mount", block.id);
-        mount.dataset.chartHover = (_a = block.hover) != null ? _a : "emphasis";
+        mount.dataset.chartHover = (_b = block.hover) != null ? _b : "emphasis";
         mount.setAttribute("data-block-id", block.id);
         card.appendChild(mount);
         return card;
@@ -2420,21 +2489,21 @@
       if (this.dockedFooter) (_c = this.resize) == null ? void 0 : _c.observe(this.dockedFooter);
       this.syncDockedFooter();
     }
-    mount(id, content) {
-      var _a;
-      const panel = renderBlock({ type: "assistant", id, widgetId: id }, "plain");
-      panel.removeAttribute("data-block-id");
+    mount(block, content) {
+      var _a, _b;
+      const id = block.widgetId;
+      const panel = renderBlock(block, "plain");
       panel.id = `app-floating-assistant-${id}`;
       panel.classList.add("app-assistant-floating-panel");
-      panel.setAttribute("aria-label", runtimeText("aiChat"));
+      panel.setAttribute("aria-label", (_a = block.title) != null ? _a : runtimeText("aiChat"));
       panel.tabIndex = -1;
-      (_a = panel.querySelector(".app-assistant-mount")) == null ? void 0 : _a.append(content);
+      (_b = panel.querySelector(".app-assistant-mount")) == null ? void 0 : _b.append(content);
       const button = document.createElement("calcite-action");
       button.setAttribute("appearance", "solid");
       button.setAttribute("scale", "l");
       button.setAttribute("aria-controls", panel.id);
       button.append(createLauncherIcon());
-      const chat = { button, panel };
+      const chat = { button, panel, block };
       this.setExpanded(chat, false);
       button.addEventListener("click", () => {
         if (this.openChat === chat) {
@@ -2455,10 +2524,17 @@
       this.chats.set(id, chat);
       this.launchers.append(button);
       this.layer.append(panel);
-      return panel.querySelector(":scope > .app-block-title");
     }
-    has(id) {
-      return this.chats.has(id);
+    update(block) {
+      var _a;
+      const chat = this.chats.get(block.widgetId);
+      if (!chat) return false;
+      if (sameValue(chat.block, block)) return true;
+      if (!patchAssistantBlockTitle(chat.panel, chat.block, block)) return false;
+      chat.block = block;
+      chat.panel.setAttribute("aria-label", (_a = block.title) != null ? _a : runtimeText("aiChat"));
+      this.setExpanded(chat, this.openChat === chat);
+      return true;
     }
     remove(id) {
       const chat = this.chats.get(id);
@@ -2475,10 +2551,13 @@
       this.chats.clear();
       this.openChat = void 0;
     }
-    setExpanded({ button, panel }, expanded) {
+    setExpanded({ button, panel, block }, expanded) {
       panel.hidden = !expanded;
       button.toggleAttribute("active", expanded);
-      button.setAttribute("text", runtimeText(expanded ? "collapseAiChat" : "expandAiChat"));
+      button.setAttribute(
+        "text",
+        block.title ? runtimeText(expanded ? "collapsePanel" : "expandPanel", { title: block.title }) : runtimeText(expanded ? "collapseAiChat" : "expandAiChat")
+      );
       const state = expanded ? "true" : "false";
       button.setAttribute("aria-expanded", state);
       button.aria = { expanded: state, controlsElements: [panel] };
@@ -2556,14 +2635,9 @@
 
   // src/frame/auth.ts
   var assistantAuth = /* @__PURE__ */ new Map();
-  var assistantProbeAuth = /* @__PURE__ */ new Map();
-  function clearAssistantProbeAuth() {
-    assistantProbeAuth.clear();
-  }
-  function getAssistantRuntimeAuth(portalUrl, url, probe = false) {
-    var _a;
+  function getAssistantRuntimeAuth(portalUrl, url) {
     const root = portalRootUrl(portalUrl);
-    const auth = (_a = probe ? assistantProbeAuth.get(root) : void 0) != null ? _a : assistantAuth.get(root);
+    const auth = assistantAuth.get(root);
     if (!auth || auth.expiresAt !== void 0 && auth.expiresAt <= Date.now()) return void 0;
     if (url !== void 0) {
       const request2 = new URL(url);
@@ -2586,7 +2660,7 @@
   var enterpriseInterceptorOrigin = null;
   var enterpriseToken = null;
   function registerRuntimeAuth(IdentityManager, esriConfig) {
-    var _a, _b;
+    var _a;
     const auth = getRuntimeAuth();
     const authWindow = window;
     assistantAuth.clear();
@@ -2594,11 +2668,6 @@
       assistantAuth.set(portalRootUrl(entry2.portalUrl), entry2);
     }
     delete authWindow.__novaAssistantAuth;
-    clearAssistantProbeAuth();
-    for (const entry2 of (_b = authWindow.__novaAssistantProbeAuth) != null ? _b : []) {
-      assistantProbeAuth.set(portalRootUrl(entry2.portalUrl), entry2);
-    }
-    delete authWindow.__novaAssistantProbeAuth;
     delete authWindow.__novaAuth;
     const manager = IdentityManager;
     const config = esriConfig;
@@ -2680,6 +2749,104 @@
       }
     });
     enterpriseInterceptorOrigin = origin;
+  }
+
+  // src/frame/assistant/assistant-module.ts
+  var runtimes = /* @__PURE__ */ new WeakMap();
+  async function loadAssistantRuntime(resources) {
+    let runtime = runtimes.get(resources);
+    if (!runtime) {
+      runtime = (async () => {
+        const url = new URL("./runtime/assistant-runtime.js", document.baseURI).href;
+        const adapter = await import(
+          /* @vite-ignore */
+          url
+        );
+        const modules = { ...resources.modules };
+        await Promise.all(
+          adapter.SDK_MODULE_IDS.map(async (id) => {
+            if (id in modules) return;
+            if (!resources.moduleLoader) throw new Error("The ArcGIS module loader is unavailable.");
+            modules[id] = await resources.moduleLoader(id);
+          })
+        );
+        return await adapter.initializeAssistantRuntime(modules);
+      })();
+      runtimes.set(resources, runtime);
+    }
+    try {
+      return await runtime;
+    } catch (error) {
+      if (runtimes.get(resources) === runtime) runtimes.delete(resources);
+      throw error;
+    }
+  }
+  var featureLayerInstances = /* @__PURE__ */ new WeakMap();
+  var nextFeatureLayerInstance = 0;
+  function featureLayerKey({ map }) {
+    var _a, _b, _c;
+    return JSON.stringify(
+      ((_c = (_b = (_a = map == null ? void 0 : map.allLayers) == null ? void 0 : _a.toArray) == null ? void 0 : _b.call(_a)) != null ? _c : []).filter((layer) => layer.type === "feature").map((layer) => {
+        var _a2;
+        const instance = (_a2 = featureLayerInstances.get(layer)) != null ? _a2 : ++nextFeatureLayerInstance;
+        featureLayerInstances.set(layer, instance);
+        return [layer.id, instance];
+      }).sort()
+    );
+  }
+  async function getLocalEmbeddingResource(resources, signal, options) {
+    const runtime = await loadAssistantRuntime(resources);
+    signal.throwIfAborted();
+    return await runtime.prepareLocalEmbeddings(resources, signal, options);
+  }
+
+  // src/frame/assistant/composer-sizing.ts
+  function observeAssistantComposer(chat, signal) {
+    let frame = 0;
+    let width = -1;
+    const update = () => {
+      var _a, _b, _c;
+      frame = 0;
+      const entry2 = (_a = chat.shadowRoot) == null ? void 0 : _a.querySelector("arcgis-assistant-chat-entry");
+      const control = (_b = entry2 == null ? void 0 : entry2.shadowRoot) == null ? void 0 : _b.querySelector("calcite-text-area");
+      const textarea = (_c = control == null ? void 0 : control.shadowRoot) == null ? void 0 : _c.querySelector("textarea");
+      if (!control || !(textarea == null ? void 0 : textarea.clientWidth)) return;
+      const style = getComputedStyle(textarea);
+      const lineHeight = parseFloat(style.lineHeight);
+      if (!lineHeight) return;
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const maxHeight = "--calcite-text-area-max-height";
+      const previous = control.style.getPropertyValue(maxHeight);
+      const scrollTop = textarea.scrollTop;
+      control.style.setProperty(maxHeight, "0px");
+      const lines = Math.round((textarea.scrollHeight - padding) / lineHeight);
+      if (previous) control.style.setProperty(maxHeight, previous);
+      else control.style.removeProperty(maxHeight);
+      textarea.scrollTop = scrollTop;
+      control.resize = "none";
+      control.rows = Math.max(2, lines);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(([entry2]) => {
+      if (entry2 && width !== entry2.contentRect.width) {
+        width = entry2.contentRect.width;
+        schedule();
+      }
+    }) : void 0;
+    observer == null ? void 0 : observer.observe(chat);
+    for (const event of ["calciteTextAreaInput", "arcgisSubmit", "arcgisPromptSelect"])
+      chat.addEventListener(event, schedule, { signal });
+    signal.addEventListener(
+      "abort",
+      () => {
+        observer == null ? void 0 : observer.disconnect();
+        if (frame) cancelAnimationFrame(frame);
+      },
+      { once: true }
+    );
+    schedule();
   }
 
   // src/frame/layer-access.ts
@@ -3078,115 +3245,6 @@
     };
   }
 
-  // src/agent/output/assistant-instruction-limit.ts
-  var ASSISTANT_INSTRUCTION_LIMIT = 500;
-
-  // src/frame/assistant/instruction-settings.ts
-  function mountAssistantInstructionSettings(element2, widgetId, binding, initial, requestSave, onSaved) {
-    const open = document.createElement("calcite-action");
-    open.className = "app-assistant-settings-open";
-    open.setAttribute("scale", "s");
-    open.setAttribute("icon", "gear");
-    open.setAttribute("text", runtimeText("assistantSettings"));
-    open.setAttribute("aria-expanded", "false");
-    const panel = document.createElement("section");
-    panel.className = "app-assistant-settings";
-    panel.id = `${element2.id}-settings`;
-    panel.hidden = true;
-    open.setAttribute("aria-controls", panel.id);
-    const heading = document.createElement("h2");
-    heading.textContent = runtimeText("assistantSettings");
-    const hint = document.createElement("p");
-    hint.id = `${element2.id}-instruction-help`;
-    hint.textContent = runtimeText("assistantInstructionHelp", {
-      limit: ASSISTANT_INSTRUCTION_LIMIT
-    });
-    const label = document.createElement("label");
-    label.htmlFor = `${element2.id}-instruction`;
-    label.textContent = runtimeText("assistantInstruction");
-    const field = document.createElement("textarea");
-    field.id = label.htmlFor;
-    field.rows = 6;
-    field.setAttribute("aria-describedby", hint.id);
-    const status = document.createElement("p");
-    status.setAttribute("role", "status");
-    const actions = document.createElement("div");
-    actions.className = "app-assistant-interrupt-actions";
-    const back = document.createElement("calcite-button");
-    back.setAttribute("appearance", "outline");
-    back.textContent = runtimeText("back");
-    const save = document.createElement("calcite-button");
-    save.textContent = runtimeText("assistantSaveInstruction");
-    actions.append(back, save);
-    panel.append(heading, label, field, hint, status, actions);
-    element2.append(panel);
-    let saved = initial;
-    let pending;
-    const refresh = () => {
-      const invalid = field.value.trim().length > ASSISTANT_INSTRUCTION_LIMIT;
-      field.disabled = Boolean(pending);
-      field.setAttribute("aria-invalid", String(invalid));
-      save.toggleAttribute("disabled", Boolean(pending) || invalid);
-      back.toggleAttribute("disabled", Boolean(pending));
-      return invalid;
-    };
-    const close = () => {
-      var _a;
-      panel.hidden = true;
-      open.setAttribute("aria-expanded", "false");
-      delete element2.dataset.assistantSettings;
-      void ((_a = open.setFocus) == null ? void 0 : _a.call(open));
-    };
-    open.addEventListener("click", () => {
-      var _a;
-      if (!panel.hidden) {
-        if (!pending) close();
-        return;
-      }
-      field.value = (_a = saved == null ? void 0 : saved.text) != null ? _a : "";
-      status.textContent = "";
-      refresh();
-      open.setAttribute("aria-expanded", "true");
-      panel.hidden = false;
-      element2.dataset.assistantSettings = "open";
-      field.focus();
-    });
-    back.addEventListener("click", () => {
-      if (!pending) close();
-    });
-    field.addEventListener("input", () => {
-      status.textContent = refresh() ? runtimeText("assistantInstructionTooLong", { limit: ASSISTANT_INSTRUCTION_LIMIT }) : "";
-    });
-    save.addEventListener("click", () => {
-      if (pending || refresh()) return;
-      const text = field.value.trim();
-      if ((saved == null ? void 0 : saved.source) === "author" && saved.text === text) {
-        close();
-        return;
-      }
-      const requestId = crypto.randomUUID();
-      pending = { requestId, text };
-      refresh();
-      status.textContent = runtimeText("assistantInstructionSaving");
-      requestSave(requestId, { widgetId, ...binding, expected: saved != null ? saved : null, text });
-    });
-    const resolve = (requestId, ok) => {
-      if ((pending == null ? void 0 : pending.requestId) !== requestId) return;
-      const { text } = pending;
-      pending = void 0;
-      refresh();
-      if (!ok) {
-        status.textContent = runtimeText("assistantInstructionSaveError");
-        field.focus();
-        return;
-      }
-      saved = { text, source: "author" };
-      close();
-      onSaved(saved);
-    };
-    return { action: open, resolve };
-  }
-
   // src/frame/assistant/replay-query-results.ts
   function object(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
@@ -3461,14 +3519,14 @@ ${appendix}`
     );
     signal.addEventListener("abort", () => handle.remove(), { once: true });
   }
-  function createRuntimeAuthentication(manager, portalUrl, signal, probe = false) {
+  function createRuntimeAuthentication(manager, portalUrl, signal) {
     return {
       portal: `${portalUrl.replace(/\/+$/u, "")}/sharing/rest`,
       async getToken(url) {
         signal.throwIfAborted();
         const cached = manager.findCredential(url);
         if ((cached == null ? void 0 : cached.token) && (!cached.expires || cached.expires > Date.now())) return cached.token;
-        const remembered = getAssistantRuntimeAuth(portalUrl, url, probe);
+        const remembered = getAssistantRuntimeAuth(portalUrl, url);
         if (remembered) return remembered.token;
         try {
           const credential = await manager.checkSignInStatus(url);
@@ -3481,10 +3539,9 @@ ${appendix}`
       }
     };
   }
-  function mountAssistantWidget(widget, resources, artifact, requestDownload, requestInstructionSave, verificationAdapter, initiallyDeferred = false) {
-    var _a, _b, _c, _d, _e, _f;
+  function mountAssistantWidget(widget, resources, artifact, requestDownload, initiallyDeferred = false) {
+    var _a, _b, _c, _d, _e;
     const config = widget.config;
-    const probe = verificationAdapter !== void 0;
     const outputPortal = (_b = artifact.nova.origin.portalUrl) != null ? _b : (_a = artifact.nova.origin.sourceItem) == null ? void 0 : _a.portalUrl;
     const references = assistantAgents(config);
     const workflows = [
@@ -3502,12 +3559,6 @@ ${appendix}`
     element2.id = `app-widget-${widget.id}`;
     element2.dataset.widgetType = "assistant";
     element2.setAttribute("aria-label", runtimeText("aiChat"));
-    const header = document.createElement("div");
-    header.className = "app-assistant-heading";
-    const title = document.createElement("h2");
-    title.textContent = runtimeText("aiChat");
-    header.append(title);
-    element2.append(header);
     const status = document.createElement("p");
     status.setAttribute("role", "status");
     const retry = document.createElement("calcite-button");
@@ -3524,6 +3575,7 @@ ${appendix}`
     let startupFailure;
     let layerKey;
     let deferred = initiallyDeferred;
+    let deferredPreview;
     let refreshTimer;
     let markers = [];
     const graphics = resources.view;
@@ -3575,7 +3627,7 @@ ${appendix}`
         if (mode === "portal") {
           const available = workflows.map(
             ({ portalUrl }) => Boolean(
-              getAssistantRuntimeAuth(portalUrl, void 0, probe) || (portalUrl === nativePortal ? nativeSignedIn : manager == null ? void 0 : manager.findCredential(`${portalUrl}/sharing/rest`))
+              getAssistantRuntimeAuth(portalUrl) || (portalUrl === nativePortal ? nativeSignedIn : manager == null ? void 0 : manager.findCredential(`${portalUrl}/sharing/rest`))
             )
           );
           if (!nativeSignedIn && !available.some(Boolean))
@@ -3587,12 +3639,12 @@ ${appendix}`
               try {
                 return await startWorkflow(workflowSignal, async (startup) => {
                   var _a3;
-                  const module = await loadAssistantRuntime(resources, verificationAdapter);
+                  const module = await loadAssistantRuntime(resources);
                   startup.throwIfAborted();
                   return await module.createRuntimeAssistantAgent(
                     index === 0 ? `workflow-${widget.id}` : `workflow-${widget.id}-${index + 1}`,
                     workflow,
-                    createRuntimeAuthentication(manager, workflow.portalUrl, startup, probe),
+                    createRuntimeAuthentication(manager, workflow.portalUrl, startup),
                     startup,
                     {
                       journal,
@@ -3645,6 +3697,7 @@ ${appendix}`
           hasWorkflow ? void 0 : (_b2 = config.instruction) == null ? void 0 : _b2.text
         );
         chat.heading = "";
+        chat.inert = deferred;
         assistant = chat;
         chat.hidden = true;
         chat.copyEnabled = true;
@@ -3785,7 +3838,6 @@ ${appendix}`
                 (async () => {
                   var _a3;
                   const resource = await getLocalEmbeddingResource(resources, preparation, {
-                    verificationAdapter,
                     identity,
                     regenerate: mode === "local-fresh"
                   });
@@ -3862,14 +3914,15 @@ ${appendix}`
         );
         signal.throwIfAborted();
         const workflowIds = new Set(registeredWorkflows.map(({ registration }) => registration.id));
-        enabledAgents = element2.dataset.builtInMapAgents === "ready" ? [...registrations.values()].filter(({ id }) => !workflowIds.has(id)) : [];
-        for (const entry2 of registeredWorkflows) {
-          enabledAgents.push({
-            id: entry2.registration.id,
-            name: entry2.registration.name,
-            description: entry2.baseDescription
-          });
-        }
+        const nativeAgents = element2.dataset.builtInMapAgents === "ready" ? [...registrations.values()].filter(({ id }) => !workflowIds.has(id)) : [];
+        enabledAgents = [
+          ...nativeAgents,
+          ...registeredWorkflows.map(({ registration: { id, name }, baseDescription }) => ({
+            id,
+            name,
+            description: baseDescription
+          }))
+        ];
         liveStatus = "ready";
         element2.removeAttribute("aria-busy");
         const notices = [
@@ -3880,6 +3933,7 @@ ${appendix}`
         status.textContent = notices.join(" ");
         retry.hidden = !missingWorkflows;
         chat.hidden = false;
+        observeAssistantComposer(chat, signal);
       } catch (error) {
         if (current !== generation || signal.aborted) return;
         disposeRun();
@@ -3903,59 +3957,56 @@ ${appendix}`
       clearTimeout(refreshTimer);
       if (!deferred && featureLayerKey(resources) !== layerKey) startChat();
     };
-    const layerChanges = !verificationAdapter && ((_e = (_d = (_c = resources.map) == null ? void 0 : _c.allLayers) == null ? void 0 : _d.on) == null ? void 0 : _e.call(_d, "change", () => {
+    const layerChanges = (_e = (_d = (_c = resources.map) == null ? void 0 : _c.allLayers) == null ? void 0 : _d.on) == null ? void 0 : _e.call(_d, "change", () => {
       if (deferred) return;
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(refresh, 0);
-    }));
+    });
     retry.addEventListener("click", () => {
       startChat();
     });
-    const settings = requestInstructionSave && isManagedPreviewLocation(window.location) ? mountAssistantInstructionSettings(
-      element2,
-      widget.id,
-      config.agents ? { agent: null, agents: workflows } : { agent: (_f = config.agent) != null ? _f : null },
-      config.instruction,
-      requestInstructionSave,
-      (instruction) => {
-        config.instruction = instruction;
-        layerKey = void 0;
-        startChat();
-      }
-    ) : void 0;
-    const positionSettings = (hostTitle) => {
-      header.hidden = Boolean(hostTitle);
-      const target = hostTitle != null ? hostTitle : header;
-      if (settings && settings.action.parentElement !== target) {
-        target.insertBefore(settings.action, target.querySelector(":scope > .app-region-fold"));
-      }
-    };
-    positionSettings();
     if (initiallyDeferred) {
-      element2.setAttribute("aria-busy", "true");
-      status.textContent = runtimeText("assistantLoading");
+      status.hidden = true;
+      const preview = document.createElement("div");
+      preview.className = "app-assistant-deferred";
+      preview.inert = true;
+      const entry2 = document.createElement("arcgis-assistant-chat-entry");
+      entry2.setAttribute("disabled", "");
+      const send = document.createElement("calcite-button");
+      send.setAttribute("slot", "entry-actions-end");
+      send.setAttribute("icon-start", "send");
+      send.setAttribute("round", "");
+      send.setAttribute("disabled", "");
+      send.textContent = runtimeText("assistantSend");
+      entry2.append(send);
+      preview.append(entry2);
+      element2.append(preview);
+      deferredPreview = preview;
     } else {
       startChat();
     }
     return {
       element: element2,
-      positionSettings,
       inspect: () => ({ status: liveStatus, enabledAgents }),
+      status: () => liveStatus,
       startupFailure: () => startupFailure,
       refresh,
       setEmbeddingUpdatesDeferred(value) {
         if (deferred === value) return;
         deferred = value;
+        if (assistant) assistant.inert = deferred;
         if (deferred) clearTimeout(refreshTimer);
-        else refresh();
+        else {
+          deferredPreview == null ? void 0 : deferredPreview.remove();
+          deferredPreview = void 0;
+          refresh();
+        }
       },
-      resolveInstructionSave: settings == null ? void 0 : settings.resolve,
       dispose() {
         generation += 1;
         clearTimeout(refreshTimer);
         if (layerChanges) layerChanges.remove();
         disposeRun();
-        settings == null ? void 0 : settings.action.remove();
         element2.remove();
       }
     };
@@ -4613,7 +4664,8 @@ ${appendix}`
     "calcite-chip",
     "calcite-dropdown",
     "calcite-tab-title",
-    "calcite-action"
+    "calcite-action",
+    "calcite-list"
   ].join(", ");
   var USER_EVENTS = [
     "click",
@@ -4631,30 +4683,43 @@ ${appendix}`
     "calciteInputNumberChange",
     "calciteChipSelect",
     "calciteDropdownSelect",
-    "calciteTabsActivate"
+    "calciteTabsActivate",
+    "calciteListChange"
   ];
+  var INPUT_EVENTS = ["pointerdown", "keydown"];
   var MAX_LABEL_LENGTH = 40;
   var ControlUse = class {
-    constructor(root) {
+    /** `isRealInput` is `event.isTrusted`; a test that cannot make a trusted event replaces it. */
+    constructor(root, isRealInput = (event) => event.isTrusted) {
+      __publicField(this, "isRealInput", isRealInput);
       /** `mountId\0control\0place` of each control an event reached. */
       __publicField(this, "operated", /* @__PURE__ */ new Set());
+      /** The path of the last real pointer or key input. */
+      __publicField(this, "lastInput", []);
+      for (const type of INPUT_EVENTS) {
+        root.addEventListener(
+          type,
+          (event) => {
+            if (this.isRealInput(event)) this.lastInput = event.composedPath();
+          },
+          true
+        );
+      }
       for (const type of USER_EVENTS) {
         root.addEventListener(type, (event) => this.record(event), true);
       }
     }
     /** The outermost controls in each mount that no event reached, each named once. */
     unexercised(mounts) {
-      var _a, _b;
+      var _a;
       const found = [];
       const seen = /* @__PURE__ */ new Set();
       for (const { behaviorId, mountId, element: element2 } of mounts) {
         const places = /* @__PURE__ */ new Map();
-        for (const control of Array.from(element2.querySelectorAll(CONTROL_SELECTOR))) {
+        for (const control of mountControls(element2)) {
           const described = describeControl(control);
           const place = (_a = places.get(described)) != null ? _a : 0;
           places.set(described, place + 1);
-          const outer = (_b = control.parentElement) == null ? void 0 : _b.closest(CONTROL_SELECTOR);
-          if (outer && element2.contains(outer)) continue;
           const key = `${mountId}\0${described}\0${place}`;
           if (this.operated.has(key) || seen.has(key)) continue;
           seen.add(key);
@@ -4675,20 +4740,66 @@ ${appendix}`
       }
     }
     record(event) {
+      var _a;
+      const real = this.isRealInput(event);
       for (const node of event.composedPath()) {
-        if (!(node instanceof Element) || !node.matches(CONTROL_SELECTOR)) continue;
+        if (!(node instanceof Element) || !(node.matches(CONTROL_SELECTOR) || isSdkElement(node))) {
+          continue;
+        }
+        if (!real && !(this.lastInput.includes(node) && ((_a = navigator.userActivation) == null ? void 0 : _a.isActive))) continue;
         const mount = node.closest("[data-app-mount]");
         const mountId = mount == null ? void 0 : mount.getAttribute("data-app-mount");
         if (!mount || !mountId) continue;
         const described = describeControl(node);
-        const place = Array.from(mount.querySelectorAll(CONTROL_SELECTOR)).filter((control) => describeControl(control) === described).indexOf(node);
-        this.operated.add(`${mountId}\0${described}\0${place}`);
+        const place = mountControls(mount).filter((control) => describeControl(control) === described).indexOf(node);
+        if (place >= 0) this.operated.add(`${mountId}\0${described}\0${place}`);
       }
     }
   };
+  function mountControls(mount) {
+    if (isWidgetRoot(mount)) return [mount];
+    const controls = [];
+    const visit = (parent) => {
+      for (const child of Array.from(parent.children)) {
+        const control = isSdkElement(child) || child.matches(CONTROL_SELECTOR);
+        if (control) controls.push(child);
+        if (!control || isComponent(child)) visit(child);
+      }
+    };
+    visit(mount);
+    return controls;
+  }
+  function authoredElements(mount) {
+    if (isWidgetRoot(mount)) return [];
+    const elements = [];
+    const visit = (parent) => {
+      for (const child of Array.from(parent.children)) {
+        elements.push(child);
+        if (!isWidgetRoot(child)) visit(child);
+      }
+    };
+    visit(mount);
+    return elements;
+  }
+  function isSdkElement(element2) {
+    return isComponent(element2) || isWidgetRoot(element2);
+  }
+  function isComponent(element2) {
+    return element2.tagName.toLowerCase().startsWith("arcgis-");
+  }
+  function isWidgetRoot(element2) {
+    return element2.classList.contains("esri-widget");
+  }
   function describeControl(control) {
-    var _a, _b, _c, _d, _e;
-    const label = (_e = (_d = (_b = (_a = control.getAttribute("aria-label")) != null ? _a : control.getAttribute("label")) != null ? _b : control.getAttribute("placeholder")) != null ? _d : ((_c = control.textContent) == null ? void 0 : _c.replace(/\s+/gu, " ").trim()) || null) != null ? _e : control.id ? `#${control.id}` : null;
+    var _a, _b, _c, _d, _e, _f;
+    if (isSdkElement(control)) {
+      const tag2 = control.tagName.toLowerCase();
+      if (tag2.startsWith("arcgis-")) return tag2;
+      return (_a = Array.from(control.classList).find(
+        (name) => name.startsWith("esri-") && !name.startsWith("esri-widget")
+      )) != null ? _a : "esri-widget";
+    }
+    const label = (_f = (_e = (_c = (_b = control.getAttribute("aria-label")) != null ? _b : control.getAttribute("label")) != null ? _c : control.getAttribute("placeholder")) != null ? _e : ((_d = control.textContent) == null ? void 0 : _d.replace(/\s+/gu, " ").trim()) || null) != null ? _f : control.id ? `#${control.id}` : null;
     const tag = control.tagName.toLowerCase();
     if (!label) return tag;
     const short = label.length > MAX_LABEL_LENGTH ? `${label.slice(0, MAX_LABEL_LENGTH - 1)}…` : label;
@@ -8098,23 +8209,6 @@ ${appendix}`
     }
   };
 
-  // src/frame/same-value.ts
-  function sameValue(left, right) {
-    if (left === right) {
-      return true;
-    }
-    if (typeof left !== "object" || typeof right !== "object" || !left || !right) {
-      return false;
-    }
-    if (Array.isArray(left) || Array.isArray(right)) {
-      return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => sameValue(item, right[index]));
-    }
-    const leftRecord = left;
-    const rightRecord = right;
-    const keys = /* @__PURE__ */ new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)]);
-    return [...keys].every((key) => sameValue(leftRecord[key], rightRecord[key]));
-  }
-
   // src/frame/page-layout.ts
   function moveElement(parent, child, before = null) {
     if (parent.isConnected && child.isConnected && "moveBefore" in parent && typeof parent.moveBefore === "function") {
@@ -8163,17 +8257,17 @@ ${appendix}`
       }
     }
     setSectionTitle(id, expected, title) {
-      var _a, _b;
+      var _a, _b, _c;
       const section = (_a = this.config.app.page) == null ? void 0 : _a.sections.find((entry2) => entry2.id === id);
-      const element2 = (_b = this.sections.get(id)) == null ? void 0 : _b.firstElementChild;
-      if (!section || section.title !== expected || (element2 == null ? void 0 : element2.textContent) !== expected) return false;
+      const label = (_c = (_b = this.sections.get(id)) == null ? void 0 : _b.firstElementChild) == null ? void 0 : _c.firstElementChild;
+      if (!section || section.title !== expected || !label) return false;
       section.title = title;
-      element2.textContent = title;
+      label.textContent = title;
       this.flow.refresh(true);
       return true;
     }
     render() {
-      var _a, _b, _c, _d, _e, _f;
+      var _a, _b, _c, _d, _e, _f, _g;
       this.root.style.setProperty(
         "--app-page-max-width",
         `${(_b = (_a = this.config.app.page) == null ? void 0 : _a.maxWidth) != null ? _b : 1200}px`
@@ -8226,7 +8320,7 @@ ${appendix}`
           if (!block) return null;
           const surface = (_c2 = item.surface) != null ? _c2 : "card";
           const previous = this.blocks.get(block.id);
-          if (previous && previous.surface === surface && sameValue(previous.block, block)) {
+          if (previous && previous.surface === surface && (sameValue(previous.block, block) || patchAssistantBlockTitle(previous.node, previous.block, block))) {
             node = previous.node;
             if (block.type === "customMount") keptMounts.push(block.id);
           } else {
@@ -8235,12 +8329,11 @@ ${appendix}`
           }
           const title = node.querySelector(":scope > .app-block-title");
           if (title) title.hidden = item.showTitle === false;
-          if (item.showTitle === false && "title" in block && block.title) {
+          const label = "title" in block ? block.title : void 0;
+          const accessibleTitle = label != null ? label : block.type === "assistant" ? runtimeText("aiChat") : void 0;
+          if (item.showTitle === false && accessibleTitle) {
             node.setAttribute("role", "group");
-            node.setAttribute(
-              "aria-label",
-              block.type === "assistant" ? runtimeText("aiChat") : block.title
-            );
+            node.setAttribute("aria-label", accessibleTitle);
           } else {
             node.removeAttribute("role");
             node.removeAttribute("aria-label");
@@ -8260,6 +8353,9 @@ ${appendix}`
           host.dataset.pageSection = section.id;
           const title2 = document.createElement("h2");
           title2.className = "app-page-section-title";
+          const label = document.createElement("span");
+          label.className = "app-page-section-title-text";
+          title2.appendChild(label);
           const grid2 = document.createElement("div");
           grid2.className = "app-page-grid";
           host.append(title2, grid2);
@@ -8269,7 +8365,7 @@ ${appendix}`
         const placements = appPagePlacements(section.items);
         const placement = placements[0];
         const assistantOnly = placements.length === 1 && (placement == null ? void 0 : placement.type) === "block" && ((_e = visible.get(placement.blockId)) == null ? void 0 : _e.type) === "assistant";
-        title.textContent = section.title ? assistantOnly ? runtimeText("aiChat") : section.title : "";
+        title.firstElementChild.textContent = (_f = section.title) != null ? _f : "";
         title.hidden = !section.title;
         host.classList.toggle("app-ai-chat-region", assistantOnly && !!section.title);
         title.classList.toggle("app-region-title", section.region !== void 0);
@@ -8288,7 +8384,7 @@ ${appendix}`
               this.groups.set(item.id, group);
             }
             group.style.setProperty("--app-page-span", String(item.span));
-            group.style.setProperty("--app-page-row-span", String((_f = item.rowSpan) != null ? _f : 1));
+            group.style.setProperty("--app-page-row-span", String((_g = item.rowSpan) != null ? _g : 1));
             group.classList.toggle("app-content-columns", item.flow === "columns");
             const nodes = item.items.flatMap((placement2) => {
               const node = renderPlacement(placement2);
@@ -8513,12 +8609,17 @@ ${appendix}`
   };
 
   // src/frame/regions.ts
+  function markAssistantHeading(heading, region) {
+    const block = region.blocks[0];
+    if (!region.title && region.blocks.length === 1 && (block == null ? void 0 : block.type) === "assistant")
+      heading.dataset.assistantTitleBlock = block.id;
+    else delete heading.dataset.assistantTitleBlock;
+  }
   function regionElement(name) {
     return document.getElementById(`app-region-${name}`);
   }
   function regionTitle(region) {
-    var _a;
-    return region.blocks.length === 1 && ((_a = region.blocks[0]) == null ? void 0 : _a.type) === "assistant" ? runtimeText("aiChat") : region.title;
+    return appRegionHeading(region, runtimeText("aiChat"));
   }
   function regionWidthProperty(name) {
     if (name === "left") {
@@ -8585,6 +8686,7 @@ ${appendix}`
     if (heading) {
       const title = document.createElement("h2");
       title.className = "app-region-title";
+      markAssistantHeading(title, region);
       if (region.icon) {
         title.appendChild(createIcon(region.icon));
       }
@@ -8642,6 +8744,7 @@ ${appendix}`
       return null;
     }
     setFloatingPlacement(host, next);
+    if (label == null ? void 0 : label.parentElement) markAssistantHeading(label.parentElement, next);
     host.classList.toggle(
       "app-ai-chat-region",
       next.blocks.length === 1 && ((_a = next.blocks[0]) == null ? void 0 : _a.type) === "assistant"
@@ -8652,10 +8755,12 @@ ${appendix}`
     }
     const replaced = [];
     next.blocks.forEach((block, index) => {
-      if (!sameValue(block, previous.blocks[index])) {
-        body.children[index].replaceWith(renderBlock(block));
-        replaced.push(block.id);
-      }
+      const previousBlock = previous.blocks[index];
+      const node = body.children[index];
+      if (sameValue(block, previousBlock) || patchAssistantBlockTitle(node, previousBlock, block))
+        return;
+      node.replaceWith(renderBlock(block));
+      replaced.push(block.id);
     });
     return replaced;
   }
@@ -10436,13 +10541,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       };
     }
     async applyOperation(type, payload) {
-      var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
-      if (type === "verify-assistant-startup") {
-        return await this.verifyAssistantStartup(payload.widgets);
-      }
-      if (type === "apply-verified-assistant") {
-        return await this.applyVerifiedAssistant(payload);
-      }
+      var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
       if (type === "refresh-assistant-embeddings") {
         for (const widget of this.assistantWidgets.values()) widget.refresh();
         return {};
@@ -10545,14 +10644,6 @@ ${present.map((l) => `  ${l}`).join("\n")}
       if (type === "persist-graphic-result") {
         return this.resolveGraphicPersistence(payload);
       }
-      if (type === "assistant-instruction-save-result") {
-        const { requestId, widgetId, ok } = payload;
-        if (typeof requestId !== "string" || typeof widgetId !== "string" || typeof ok !== "boolean") {
-          throw new Error("Invalid AI Chat instruction save result.");
-        }
-        (_h = (_g = this.assistantWidgets.get(widgetId)) == null ? void 0 : _g.resolveInstructionSave) == null ? void 0 : _h.call(_g, requestId, ok);
-        return this.inspect();
-      }
       if (type === "persist-media-result") {
         return this.resolveMediaPersistence(payload);
       }
@@ -10587,7 +10678,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         const layer = this.materializedLayers.get(id);
         this.materializedLayers.delete(id);
         if (this.pendingMaterializations.has(id)) this.discardedMaterializations.add(id);
-        (_i = layer == null ? void 0 : layer.destroy) == null ? void 0 : _i.call(layer);
+        (_g = layer == null ? void 0 : layer.destroy) == null ? void 0 : _g.call(layer);
         return { discarded: Boolean(layer) };
       }
       const startedAt = Date.now();
@@ -10596,7 +10687,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       if (materializationId) {
         this.pendingMaterializationAdds.set(
           materializationId,
-          ((_j = this.pendingMaterializationAdds.get(materializationId)) != null ? _j : 0) + 1
+          ((_h = this.pendingMaterializationAdds.get(materializationId)) != null ? _h : 0) + 1
         );
       }
       try {
@@ -10626,7 +10717,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         });
       } finally {
         if (materializationId) {
-          const remaining = ((_k = this.pendingMaterializationAdds.get(materializationId)) != null ? _k : 1) - 1;
+          const remaining = ((_i = this.pendingMaterializationAdds.get(materializationId)) != null ? _i : 1) - 1;
           if (remaining > 0) {
             this.pendingMaterializationAdds.set(materializationId, remaining);
           } else {
@@ -10637,7 +10728,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
               if (this.pendingMaterializations.has(materializationId)) {
                 this.discardedMaterializations.add(materializationId);
               }
-              (_l = layer == null ? void 0 : layer.destroy) == null ? void 0 : _l.call(layer);
+              (_j = layer == null ? void 0 : layer.destroy) == null ? void 0 : _j.call(layer);
             }
           }
         }
@@ -10658,6 +10749,8 @@ ${present.map((l) => `  ${l}`).join("\n")}
         case "set-theme":
           return await this.setTheme(payload);
         case "set-region":
+          if (payload.region === "floatingAssistant")
+            return await this.setFloatingAssistantBlocks(payload.regionConfig);
           return await this.setRegion(payload);
         case "clear-region":
           return await this.clearRegion(payload);
@@ -10937,9 +11030,21 @@ ${present.map((l) => `  ${l}`).join("\n")}
       if (!isAppRegion(region)) {
         throw new Error("set-region requires a regionConfig with one or more typed blocks.");
       }
-      const previous = this.config.app.layout[name];
+      const app = this.config.app;
+      const before = { ...app, layout: { ...app.layout } };
+      const previous = app.layout[name];
       const assistantPositions = this.captureAssistantPositions();
-      this.config.app.layout[name] = region;
+      app.layout[name] = region;
+      if (Array.isArray(payload.blockIdRenames)) {
+        const ids = new Set(region.blocks.map(({ id }) => id));
+        const renames = /* @__PURE__ */ new Map();
+        for (const pair of payload.blockIdRenames) {
+          if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string" && ids.has(pair[1]))
+            renames.set(pair[0], pair[1]);
+        }
+        app.page = remapPageBlockIds(app.page, renames);
+      }
+      reconcileAssistantBlocks(app, before);
       this.config.app.page = prunePagePlacements(this.config.app);
       const pageUpdate = (_b = this.pageLayout) == null ? void 0 : _b.render();
       const replaced = pageUpdate ? pageUpdate.replaced : patchRegionBlocks(name, previous, region);
@@ -10978,9 +11083,12 @@ ${present.map((l) => `  ${l}`).join("\n")}
     async clearRegion(payload) {
       var _a;
       const name = readRegionName(payload.region);
-      const cleared = this.config.app.layout[name];
+      const app = this.config.app;
+      const before = { ...app, layout: { ...app.layout } };
+      const cleared = app.layout[name];
       const assistantPositions = this.captureAssistantPositions();
-      delete this.config.app.layout[name];
+      delete app.layout[name];
+      reconcileAssistantBlocks(app, before);
       this.config.app.page = prunePagePlacements(this.config.app);
       const pageUpdate = (_a = this.pageLayout) == null ? void 0 : _a.render();
       if (pageUpdate) {
@@ -11008,63 +11116,39 @@ ${present.map((l) => `  ${l}`).join("\n")}
         contentVerification: await this.settledContent()
       };
     }
-    async verifyAssistantStartup(value) {
-      if (!Array.isArray(value) || !value.length) throw new Error("AI Chat widgets are required.");
-      const widgets = value.map((widget) => {
-        if (!isAppWidget(widget) || widget.type !== "assistant")
-          throw new Error("Invalid AI Chat widget.");
-        return widget;
-      });
-      const key = featureLayerKey(this.resources);
-      const handles = widgets.map(
-        (widget) => mountAssistantWidget(
-          widget,
-          this.resources,
-          this.config,
-          void 0,
-          void 0,
-          "./__nova/assistant-probe.js"
-        )
-      );
+    async checkAssistantStartup() {
+      if (this.isMapPresentation()) return [];
+      this.setAssistantEmbeddingUpdatesDeferred(false);
+      const handles = new Map(this.assistantWidgets);
       const staging = document.createElement("div");
       staging.hidden = true;
-      staging.append(...handles.map(({ element: element2 }) => element2));
       document.body.append(staging);
       try {
-        const deadline = AbortSignal.timeout(APP_RUNTIME_COMMAND_TIMING.assistantProbeTimeoutMs);
-        while (handles.some((handle) => handle.inspect().status === "loading")) {
-          if (deadline.aborted)
-            return { failures: ["The Preview timed out while starting AI Chat."] };
-          if (this.frameDisposed) return { failures: ["The Output Preview was closed."] };
+        for (const widget of this.config.app.widgets) {
+          if (widget.type !== "assistant" || handles.has(widget.id)) continue;
+          const handle = mountAssistantWidget(widget, this.resources, this.config);
+          handles.set(widget.id, handle);
+          staging.append(handle.element);
+        }
+        const deadline = AbortSignal.timeout(APP_ASSISTANT_STARTUP_TIMEOUT_MS);
+        while (!deadline.aborted && [...handles.values()].some((handle) => handle.status() === "loading")) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        if (key !== featureLayerKey(this.resources))
-          return { failures: ["The Preview FeatureLayers changed during AI Chat verification."] };
-        return {
-          failures: handles.flatMap(
-            (handle) => {
-              var _a;
-              return handle.inspect().status === "ready" ? [] : [(_a = handle.startupFailure()) != null ? _a : "No AI Chat agent reported readiness."];
-            }
-          )
-        };
+        return [...handles].flatMap(
+          ([widgetId, handle]) => {
+            var _a;
+            return handle.status() === "ready" ? [] : [
+              {
+                widgetId,
+                error: (_a = handle.startupFailure()) != null ? _a : deadline.aborted ? "AI Chat did not finish starting in time." : "No AI Chat agent reported readiness."
+              }
+            ];
+          }
+        );
       } finally {
-        for (const handle of handles) handle.dispose();
-        clearAssistantProbeAuth();
+        for (const [id, handle] of handles) if (!this.assistantWidgets.has(id)) handle.dispose();
         staging.remove();
       }
-    }
-    async applyVerifiedAssistant(payload) {
-      const { layout, page, regions, widgets } = payload;
-      if (!isRecord3(layout) || !Array.isArray(regions) || !Array.isArray(widgets))
-        throw new Error("Invalid verified AI Chat layout.");
-      this.config.app.page = page != null ? page : void 0;
-      for (const region of regions) {
-        const name = readRegionName(region);
-        await this.setRegion({ region: name, regionConfig: layout[name] });
-      }
-      for (const widget of widgets) await this.upsertWidget({ widget });
-      return {};
     }
     async upsertWidget(payload) {
       var _a, _b, _c, _d;
@@ -11075,13 +11159,17 @@ ${present.map((l) => `  ${l}`).join("\n")}
       const configured = this.config.app.widgets;
       const index = configured.findIndex((entry2) => entry2.id === widget.id);
       this.unmountWidget(widget.id);
-      await this.mountWidget(widget);
+      if (widget.type !== "assistant") await this.mountWidget(widget);
       if (index === -1) {
         configured.push(widget);
       } else {
         configured[index] = widget;
       }
-      if (widget.type === "assistant") return { widgetId: widget.id };
+      if (widget.type === "assistant") {
+        reconcileAssistantBlocks(this.config.app);
+        await this.mountWidget(widget);
+        return { widgetId: widget.id };
+      }
       const ordered = this.widgetsInDisplayOrder();
       const slot = this.widgetSlot(widget);
       for (const later of ordered.slice(ordered.indexOf(widget) + 1)) {
@@ -11100,6 +11188,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       }
       this.unmountWidget(id);
       this.config.app.widgets = this.config.app.widgets.filter((widget) => widget.id !== id);
+      reconcileAssistantBlocks(this.config.app);
       return { widgetId: id, removed: true };
     }
     unmountWidget(id) {
@@ -11146,16 +11235,16 @@ ${present.map((l) => `  ${l}`).join("\n")}
         const handle = this.assistantWidgets.get(widget.id);
         if (handle) {
           const placement = this.assistantPlacement(widget.id);
-          if (placement.kind === "floating" && ((_a = this.floatingAssistants) == null ? void 0 : _a.has(widget.id))) continue;
+          if ((placement == null ? void 0 : placement.kind) === "floating" && ((_a = this.floatingAssistants) == null ? void 0 : _a.update(placement.block)))
+            continue;
           const before = previous.get(widget.id);
           const after = elementPosition(handle.element);
-          if (placement.kind === "embedded" && placement.mount && placement.mount === handle.element.parentElement && (before == null ? void 0 : before.length) === after.length && before.every(
+          if ((placement == null ? void 0 : placement.kind) === "embedded" && placement.mount && placement.mount === handle.element.parentElement && (before == null ? void 0 : before.length) === after.length && before.every(
             (entry2, index) => {
               var _a2, _b;
               return entry2.parent === ((_a2 = after[index]) == null ? void 0 : _a2.parent) && entry2.index === ((_b = after[index]) == null ? void 0 : _b.index);
             }
           )) {
-            handle.positionSettings(this.assistantBlockHeading(placement.mount));
             continue;
           }
           this.unmountWidget(widget.id);
@@ -11164,22 +11253,39 @@ ${present.map((l) => `  ${l}`).join("\n")}
       }
     }
     assistantPlacement(widgetId) {
+      var _a;
       const block = this.layoutBlocks().find(
         (entry2) => entry2.type === "assistant" && entry2.widgetId === widgetId
       );
-      if (!block) return { kind: "floating" };
+      if (!block) {
+        const floating = (_a = this.config.app.floatingAssistantBlocks) == null ? void 0 : _a.find(
+          (entry2) => entry2.widgetId === widgetId
+        );
+        return floating && { kind: "floating", block: floating };
+      }
       return {
         kind: "embedded",
+        block,
         mount: document.querySelector(
           `[data-block-id="${escapeSelector(block.id)}"] > [data-assistant-widget="${escapeSelector(widgetId)}"]`
         )
       };
     }
-    assistantBlockHeading(mount) {
-      var _a, _b, _c;
-      return (_c = (_a = mount.closest(".app-ai-chat-region")) == null ? void 0 : _a.querySelector(
-        ":scope > .app-region-title, :scope > .app-page-section-title:not([hidden])"
-      )) != null ? _c : (_b = mount.parentElement) == null ? void 0 : _b.querySelector(":scope > .app-block-title");
+    async setFloatingAssistantBlocks(region) {
+      if (!isAppRegion(region) || !region.blocks.every((block) => block.type === "assistant"))
+        throw new Error("The floating region accepts only AI Chat blocks.");
+      const before = this.config.app.floatingAssistantBlocks;
+      if (region.blocks.length !== (before == null ? void 0 : before.length) || region.blocks.some(
+        (block, index) => {
+          var _a, _b;
+          return block.id !== ((_a = before[index]) == null ? void 0 : _a.id) || block.widgetId !== ((_b = before[index]) == null ? void 0 : _b.widgetId);
+        }
+      ))
+        throw new Error("The open App is out of step with the saved floating blocks.");
+      const positions = this.captureAssistantPositions();
+      this.config.app.floatingAssistantBlocks = region.blocks;
+      await this.positionAssistantWidgets(positions);
+      return { region: "floatingAssistant", blockCount: region.blocks.length, layoutApplied: true };
     }
     /**
      * A Nova Preview tool, or null outside the Nova Preview. A tool that fails to load is reported
@@ -11642,7 +11748,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       (_e = this.elementPick) == null ? void 0 : _e.refresh();
     }
     describeElement(target) {
-      var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+      var _a, _b, _c, _d, _e, _f, _g, _h, _i;
       if (target.part === "dom") {
         const node = (_a = this.editTool) == null ? void 0 : _a.appElementTargetNode(target);
         const selector = target.selector.trim();
@@ -11748,17 +11854,16 @@ ${present.map((l) => `  ${l}`).join("\n")}
         return { part: "region", region: target.region, ...title ? { title } : {} };
       }
       if (target.part === "region-title") {
-        const title = (_i = this.config.app.layout[target.region]) == null ? void 0 : _i.title;
+        const region = this.config.app.layout[target.region];
+        const title = region && (appLayoutMode(this.config.app) === "page" ? region.title : appRegionHeading(region, runtimeText("aiChat")));
         return title ? { part: "region-title", region: target.region, title } : null;
       }
-      for (const [region, config] of Object.entries(this.config.app.layout)) {
-        const block = config == null ? void 0 : config.blocks.find((candidate) => candidate.id === target.blockId);
-        if (!block) {
-          continue;
-        }
+      const located = findAppBlock(this.config.app, target.blockId);
+      if (located) {
+        const { block, region } = located;
         const behaviorIds = block.type === "customMount" ? this.config.app.behaviors.filter((behavior) => behavior.mounts.includes(block.id)).map((behavior) => behavior.id) : [];
         const field = target.field;
-        const text = (_j = field === "description" && "description" in block ? block.description : field === "unit" && "unit" in block ? block.unit : field === "content" && block.type === "text" && block.format === "plain" ? block.content : void 0) == null ? void 0 : _j.slice(0, 300);
+        const text = (_i = field === "description" && "description" in block ? block.description : field === "unit" && "unit" in block ? block.unit : field === "content" && block.type === "text" && block.format === "plain" ? block.content : void 0) == null ? void 0 : _i.slice(0, 300);
         return {
           part: "block",
           region,
@@ -11858,11 +11963,11 @@ ${present.map((l) => `  ${l}`).join("\n")}
         widget.setEmbeddingUpdatesDeferred(deferred);
     }
     async mountWidget(widget) {
-      var _a, _b, _c, _d, _e;
+      var _a, _b, _c, _d, _e, _f;
       if (widget.type === "assistant") {
         if (this.isMapPresentation()) return;
         const placement = this.assistantPlacement(widget.id);
-        if (placement.kind === "embedded" && !placement.mount) return;
+        if (!placement || placement.kind === "embedded" && !placement.mount) return;
         const handle = mountAssistantWidget(
           widget,
           this.resources,
@@ -11874,24 +11979,15 @@ ${present.map((l) => `  ${l}`).join("\n")}
             this.uiEventPublisher({ type: "assistant-download-request", url });
             return true;
           },
-          this.uiEventPublisher ? (requestId, input) => {
-            var _a2;
-            return (_a2 = this.uiEventPublisher) == null ? void 0 : _a2.call(this, {
-              type: "assistant-instruction-save-request",
-              requestId,
-              ...input
-            });
-          } : void 0,
-          void 0,
           this.assistantEmbeddingUpdatesDeferred
         );
+        handle.element.setAttribute("aria-label", (_a = placement.block.title) != null ? _a : runtimeText("aiChat"));
         this.assistantWidgets.set(widget.id, handle);
         if (placement.kind === "floating") {
-          (_a = this.floatingAssistants) != null ? _a : this.floatingAssistants = new FloatingAssistantLayer();
-          handle.positionSettings(this.floatingAssistants.mount(widget.id, handle.element));
+          (_b = this.floatingAssistants) != null ? _b : this.floatingAssistants = new FloatingAssistantLayer();
+          this.floatingAssistants.mount(placement.block, handle.element);
         } else if (placement.mount) {
           placement.mount.append(handle.element);
-          handle.positionSettings(this.assistantBlockHeading(placement.mount));
         }
         return;
       }
@@ -11929,7 +12025,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         expand.id = `app-widget-host-${widget.id}`;
         expand.setAttribute("expand-icon", component.expandIcon);
         expand.setAttribute("collapse-icon", component.expandIcon);
-        expand.setAttribute("expand-tooltip", (_c = (_b = component.expandTooltip) != null ? _b : widget.title) != null ? _c : widget.type);
+        expand.setAttribute("expand-tooltip", (_d = (_c = component.expandTooltip) != null ? _c : widget.title) != null ? _d : widget.type);
         expand.classList.add("app-sdk-widget-host");
         expand.mode = "floating";
         expand.group = MAP_CONTROL_GROUP;
@@ -11945,7 +12041,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         expand.appendChild(widgetElement);
         host = expand;
       }
-      (_e = (_d = this.resources.view.ui) == null ? void 0 : _d.add) == null ? void 0 : _e.call(_d, host, this.widgetSlot(widget));
+      (_f = (_e = this.resources.view.ui) == null ? void 0 : _e.add) == null ? void 0 : _f.call(_e, host, this.widgetSlot(widget));
       this.widgets.set(widget.id, host);
       if (component.expandIcon) {
         void styleExpandParts(host);
@@ -12521,6 +12617,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       const transientLayerIds = payload.persistMap === true ? null : this.snapshotTopLevelLayerIds();
       const cleanupCallbacks = [];
       const localScope = { active: true, actions: /* @__PURE__ */ new Map() };
+      const handedMounts = /* @__PURE__ */ new Map();
       const eventsSince = this.debugSequence;
       const execute = async () => {
         const module = await this.importWorkspaceModule(bundlePath);
@@ -12533,7 +12630,8 @@ ${present.map((l) => `  ${l}`).join("\n")}
             cleanupCallbacks,
             scope: localScope,
             allowActiveActionInvocation: true,
-            declaredMounts: null
+            declaredMounts: null,
+            handedMounts
           })
         );
       };
@@ -12560,6 +12658,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       } finally {
         localScope.active = false;
       }
+      this.restoreRemovedMounts(handedMounts);
       this.removeTransientTopLevelLayers(transientLayerIds);
       const execution = cleanupError ? {
         status: "failed",
@@ -13934,6 +14033,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         record,
         scope,
         ownedLayerIds: /* @__PURE__ */ new Set(),
+        handedMounts: /* @__PURE__ */ new Map(),
         cleanup: null,
         status: "failed"
       };
@@ -13949,7 +14049,8 @@ ${present.map((l) => `  ${l}`).join("\n")}
             cleanupCallbacks,
             scope,
             allowActiveActionInvocation: false,
-            declaredMounts: new Set(record.mounts)
+            declaredMounts: new Set(record.mounts),
+            handedMounts: runtime.handedMounts
           })
         );
       };
@@ -13977,6 +14078,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         } finally {
           scope.active = false;
         }
+        this.restoreRemovedMounts(runtime.handedMounts);
         this.removeLayersById(addedLayerIds);
         for (const mountId of record.mounts) {
           (_c = this.findMountElement(mountId)) == null ? void 0 : _c.replaceChildren();
@@ -14044,10 +14146,29 @@ ${present.map((l) => `  ${l}`).join("\n")}
           });
         }
       }
+      this.restoreRemovedMounts(behavior.handedMounts);
       this.removeLayersById([...behavior.ownedLayerIds]);
       for (const mountId of behavior.record.mounts) {
         (_a = this.findMountElement(mountId)) == null ? void 0 : _a.replaceChildren();
       }
+    }
+    /**
+     * Puts back each mount that a behavior's cleanup removed from the page. An SDK widget whose
+     * container is the mount removes that element when it is destroyed, and without this the next
+     * install of any behavior would find no element for the block. The empty copy is used because the
+     * removed element still has the widget's classes. A mount whose region was drawn again in the
+     * meantime is not put back: the new drawing has its own element.
+     */
+    restoreRemovedMounts(handedMounts) {
+      var _a;
+      for (const [mountId, handed] of handedMounts) {
+        if (handed.element.isConnected || !handed.parent.isConnected || this.findMountElement(mountId)) {
+          continue;
+        }
+        const before = ((_a = handed.nextSibling) == null ? void 0 : _a.parentNode) === handed.parent ? handed.nextSibling : null;
+        handed.parent.insertBefore(handed.emptyCopy, before);
+      }
+      handedMounts.clear();
     }
     behaviorState(behaviorId) {
       const behavior = this.behaviors.get(behaviorId);
@@ -14144,32 +14265,34 @@ ${present.map((l) => `  ${l}`).join("\n")}
      * behind a calcite-button. Read once after an install, so a control the behavior adds later is not
      * seen. Background-painted elements with width but no height also reveal collapsed visual marks.
      * A `calcite-select` reads only `calcite-option` children, so a plain `option` leaves it blank and
-     * inert while it still looks rendered and hydrated.
+     * inert while it still looks rendered and hydrated. The inside of an SDK widget is drawn by the
+     * SDK, not by the behavior, so only its outer element is read. What a behavior puts in the slots
+     * of an `arcgis-*` component is read.
      */
     reviewMountStyle(mountIds) {
+      var _a;
       const nativeControls = /* @__PURE__ */ new Set();
       let fixedColorCount = 0;
       let collapsedPaintCount = 0;
       let plainSelectOptions = false;
       for (const mountId of mountIds) {
         const mount = this.findMountElement(mountId);
-        mount == null ? void 0 : mount.querySelectorAll('button, input:not([type="file"], [type="hidden"]), select, textarea').forEach((element2) => {
-          nativeControls.add(element2.tagName.toLowerCase());
-        });
-        plainSelectOptions || (plainSelectOptions = Boolean(mount == null ? void 0 : mount.querySelector("calcite-select option")));
-        mount == null ? void 0 : mount.querySelectorAll("*").forEach((element2) => {
-          var _a;
+        for (const element2 of mount ? authoredElements(mount) : []) {
+          if (element2.matches('button, input:not([type="file"], [type="hidden"]), select, textarea')) {
+            nativeControls.add(element2.tagName.toLowerCase());
+          }
+          plainSelectOptions || (plainSelectOptions = element2.matches("calcite-select option"));
           if (setsFixedChromeColor((_a = element2.getAttribute("style")) != null ? _a : "")) {
             fixedColorCount += 1;
           }
           const rect = element2.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height !== 0) return;
+          if (rect.width <= 0 || rect.height !== 0) continue;
           const style = getComputedStyle(element2);
           const painted = style.backgroundImage !== "" && style.backgroundImage !== "none" || style.backgroundColor !== "" && style.backgroundColor !== "transparent" && style.backgroundColor !== "rgba(0, 0, 0, 0)";
           if (painted && style.display !== "none" && style.visibility !== "hidden" && style.visibility !== "collapse") {
             collapsedPaintCount += 1;
           }
-        });
+        }
       }
       return {
         nativeControls: [...nativeControls].sort(),
@@ -14333,7 +14456,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
       return graphicIds.map((graphicId) => byGraphicId.get(graphicId));
     }
     createBehaviorContext(options) {
-      const { approvedModulePaths, cleanupCallbacks, scope, declaredMounts } = options;
+      const { approvedModulePaths, cleanupCallbacks, scope, declaredMounts, handedMounts } = options;
       const assertActive = () => assertProgramScopeActive(scope);
       const readLayers = () => this.layerMap();
       const readTheme = () => currentAppMode();
@@ -14412,6 +14535,7 @@ ${present.map((l) => `  ${l}`).join("\n")}
         actions: this.createProgramActionsApi(scope, options.allowActiveActionInvocation),
         objects: Object.freeze(objects),
         getMount: (blockId) => {
+          var _a;
           assertActive();
           if (declaredMounts && !declaredMounts.has(blockId)) {
             throw new Error(
@@ -14421,8 +14545,18 @@ ${present.map((l) => `  ${l}`).join("\n")}
           const mount = this.findMountElement(blockId);
           if (!mount) {
             throw new Error(
-              `No customMount block "${blockId}" is in the app layout. Add it with update_app_region first.`
+              Object.values(this.config.app.layout).some(
+                (region) => customMountIds(region).includes(blockId)
+              ) ? `The customMount block "${blockId}" is in the app layout, but the page has no element for it. Its region may be hidden, or code may have removed the element. A widget whose container is the mount removes the mount when the widget is destroyed, so give such a widget its own element inside the mount.` : `No customMount block "${blockId}" is in the app layout. Add it with update_app_region first.`
             );
+          }
+          if (handedMounts && ((_a = handedMounts.get(blockId)) == null ? void 0 : _a.element) !== mount && mount.parentNode) {
+            handedMounts.set(blockId, {
+              element: mount,
+              parent: mount.parentNode,
+              nextSibling: mount.nextSibling,
+              emptyCopy: mount.cloneNode(false)
+            });
           }
           return mount;
         },
@@ -14777,11 +14911,36 @@ ${present.map((l) => `  ${l}`).join("\n")}
       config,
       await initView(config, mapDocument, readPreviewSessionView())
     );
+    const checkAssistant = window.parent === window && window.location.protocol === "arcgis-nova:" && window.location.host === "preview" && new URLSearchParams(window.location.search).get("nova-check-ai-chat") === "1";
+    if (checkAssistant) controller.setAssistantEmbeddingUpdatesDeferred(true);
     const announceRuntimeReady = installAppRuntimeBridge(controller);
     watch.enter("starting the app runtime");
     await controller.start();
     announceRuntimeReady();
-    publishStatus({ state: "ready", behaviors: controller.behaviorStartReport() });
+    const behaviors = controller.behaviorStartReport();
+    if (checkAssistant && behaviors.every(({ status }) => status !== "failed")) {
+      publishStatus({ state: "ready", behaviors, assistantStarting: true });
+      try {
+        publishStatus({
+          state: "ready",
+          behaviors,
+          assistantFailures: await controller.checkAssistantStartup()
+        });
+      } catch (error) {
+        console.error("AI Chat startup check failed.", error);
+        publishStatus({
+          state: "ready",
+          behaviors,
+          assistantCheckError: "ArcGIS Nova could not check AI Chat startup."
+        });
+      }
+    } else {
+      publishStatus({
+        state: "ready",
+        behaviors,
+        ...checkAssistant ? { assistantFailures: [] } : {}
+      });
+    }
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => void boot().catch(fail), { once: true });

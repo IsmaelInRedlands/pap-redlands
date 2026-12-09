@@ -1,10 +1,10 @@
 {
-  "version": "0.5",
+  "version": "0.6",
   "kind": "app",
   "generatedAt": "2026-12-07T04:56:09.190Z",
   "item": {
     "title": "PAP Redlands",
-    "subtitle": "Pedestrian Access Point digitizer"
+    "subtitle": "Pedestrian Access Point digitizer v2"
   },
   "map": {
     "type": "webmap",
@@ -56,11 +56,12 @@
         "id": "pap-digitizer",
         "label": "PAP digitizer",
         "bundlePath": "./src/behaviors/pap-digitizer.js",
-        "sourceSha256": "d50288a2d0e18f97ee2a718159f22f867e4c2842e19f284f93e3ad9dd0b5f5a0",
+        "sourceSha256": "6b688490fe26222be2fa12707d7ee5f172ff133ca48f333d217a037c615f0931",
         "modulePaths": [
           "esri/Basemap",
           "esri/Graphic",
           "esri/geometry/Point",
+          "esri/geometry/Polygon",
           "esri/geometry/Polyline",
           "esri/geometry/operators/proximityOperator",
           "esri/geometry/support/webMercatorUtils",
@@ -84,7 +85,7 @@
             "actionId": "pap-map-click"
           }
         ],
-        "installedAt": "2026-12-08T22:45:10.084Z"
+        "installedAt": "2026-12-09T21:05:36.020Z"
       }
     ]
   },
@@ -93,16 +94,16 @@
     "presentationMode": "app",
     "appStylesheet": "src/styles/app.css",
     "runtime": {
-      "build": "51306548ab5111cadd15f5315e4f15c7ba4e65d29c6d20271e37369537e44a88",
-      "revision": 55,
+      "build": "5db666219fbe5faeb2b43e48e1b09912da7300c45db314024eefbd61fe3694e9",
+      "revision": 63,
       "sdkVersion": "5.2.4",
       "files": {
         "index.html": "cb7b80029eeb0349c7054d9d5a0bdff0ba7252acaec09939c921210b2cecaf87",
-        "runtime/runtime.js": "fb42d7990aaf5428ce8e747d7c26dd14e202d6ddcf648153e7d0433a717595bc",
+        "runtime/runtime.js": "1ca7d9cd11a1bc25ac118d32831ff66881f6203c9ebc9974e2bbade0700e3f4d",
         "runtime/theme.js": "021d393948b25b63f69f7fe2c0f66c373a76161b68bad02af28ceae7f4349ab9",
-        "runtime/shell.css": "e0a4df80aacf1ab395bfab4b86d9ce73338449f84619d0dcfa63fcae988b6dfb",
+        "runtime/shell.css": "4a3e1f238ca5893da1a6be275e2bcbde37036b14544d92691153792ee4246326",
         "runtime/locale.js": "46349672319be1ac5d5dad8acc10db2b7f4798319ecdf314332aec6fa00bd3f2",
-        "runtime/auth.js": "780d896ca613ceeff49dbc9763dc3f0e85da6320803988546bae7616b913d0ce",
+        "runtime/auth.js": "14232da33d8743e93810f7676e1f6a24f78659fa937d148c372384ec19ff52b6",
         "nova-app.d.ts": "57166c0257bff32fe20f0870d6c92683eb2b15753f1e45c7f9ceee36da5097bf",
         "nova-design.schema.json": "adec466c7735f9bb1929b68f1565a597c34981515064302c46614039b499c255"
       }
@@ -111,8 +112,8 @@
       "design/DESIGN.md": "55d9f2ca3cfd8b4b87c7c1f47d40983c629a225991d023ceb0324110d2cf1128",
       "design/manifest.json": "9d6e9df82c7a6be79844bea74e77d6ccf55a0b338bc42c2bb0b0b83a6d485780",
       "design/tokens.json": "a561a21f6adc88d6919139c0bfca4168580fb3db01dc8cc64ae13ba2efc298c5",
-      "src/behaviors/pap-digitizer.js": "fdf421e71fd1a42db232391f90faee16a1fd90391d28d09808add88a8f414c56",
-      "src/styles/app.css": "f023be899ff2f53610b14ba37fb425f35f0c2de237b9419489e44f22b823ea67"
+      "src/behaviors/pap-digitizer.js": "95de64814ffe43e2c15f9add23aa778ba3658368871bbcd92d7b4681959326db",
+      "src/styles/app.css": "a2a4e6b460cad3dfa312ae47ad9ae952cce54b80c3e2a2b102bf8d3fb7f523c9"
     },
     "ownedGraphicsLayerIds": [],
     "origin": {
