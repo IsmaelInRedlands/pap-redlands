@@ -21,7 +21,7 @@
       "right": {
         "hidden": false,
         "width": "360px",
-        "title": "PAP editor",
+        "title": "PAP editor v2",
         "collapsed": false,
         "blocks": [
           {
@@ -56,7 +56,7 @@
         "id": "pap-digitizer",
         "label": "PAP digitizer",
         "bundlePath": "./src/behaviors/pap-digitizer.js",
-        "sourceSha256": "6b688490fe26222be2fa12707d7ee5f172ff133ca48f333d217a037c615f0931",
+        "sourceSha256": "1dbd57b47c37ef91644a6c8e4c79d3f43615921cf9bf91fa4732510e4e838ae0",
         "modulePaths": [
           "esri/Basemap",
           "esri/Graphic",
@@ -85,7 +85,7 @@
             "actionId": "pap-map-click"
           }
         ],
-        "installedAt": "2026-12-09T21:05:36.020Z"
+        "installedAt": "2026-12-10T01:04:28.818Z"
       }
     ]
   },
@@ -112,7 +112,7 @@
       "design/DESIGN.md": "55d9f2ca3cfd8b4b87c7c1f47d40983c629a225991d023ceb0324110d2cf1128",
       "design/manifest.json": "9d6e9df82c7a6be79844bea74e77d6ccf55a0b338bc42c2bb0b0b83a6d485780",
       "design/tokens.json": "a561a21f6adc88d6919139c0bfca4168580fb3db01dc8cc64ae13ba2efc298c5",
-      "src/behaviors/pap-digitizer.js": "95de64814ffe43e2c15f9add23aa778ba3658368871bbcd92d7b4681959326db",
+      "src/behaviors/pap-digitizer.js": "a37bc8d41416e4e78e27ff01afca7d9032338becf28550b93e109e1bf8024709",
       "src/styles/app.css": "a2a4e6b460cad3dfa312ae47ad9ae952cce54b80c3e2a2b102bf8d3fb7f523c9"
     },
     "ownedGraphicsLayerIds": [],

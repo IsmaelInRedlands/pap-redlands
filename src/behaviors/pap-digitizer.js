@@ -186,6 +186,19 @@ export default async function install(app) {
     for (const point of points) ringLayer.add(new Graphic({ geometry: point, symbol: ringSymbol }));
   }
 
+  // Immediate acknowledgement while the parcel lookup and hosted-layer add complete.
+  const pendingLayer = new GraphicsLayer({ title: "PAP pending", listMode: "hide" });
+  app.map.add(pendingLayer);
+  // New PAPs start as Not Validated, so use that exact live PAP marker symbol.
+  const pendingSymbol = markerSymbol([255, 61, 0, 1]);
+  function showPending(point) {
+    pendingLayer.removeAll();
+    pendingLayer.add(new Graphic({ geometry: point, symbol: pendingSymbol }));
+  }
+  function clearPending() {
+    pendingLayer.removeAll();
+  }
+
   // freehand selection shape (runtime only)
   const lassoLayer = new GraphicsLayer({ title: "PAP lasso", listMode: "hide" });
   app.map.add(lassoLayer);
@@ -387,7 +400,9 @@ export default async function install(app) {
     const result = await pap.applyEdits({ addFeatures: [new Graphic({ geometry: resolved.point, attributes })] });
     assertEdit(result.addFeatureResults, "Adding the PAP");
     const oid = result.addFeatureResults[0].objectId;
-    await refreshCache();
+    // applyEdits returned the authoritative object id, geometry and attributes we just wrote.
+    // Keep the local cache current rather than re-querying the entire PAP layer after every click.
+    cache.set(oid, { oid, point: resolved.point, attrs: { ...attributes, [oidField]: oid } });
     select(oid);
   }
 
@@ -747,6 +762,8 @@ export default async function install(app) {
       return;
     }
     if (busy) return;
+    // Draw before awaiting the parcel lookup, so the click has immediate visible feedback.
+    showPending(mapPoint);
     busy = true;
     try {
       await addPap(mapPoint);
@@ -754,6 +771,7 @@ export default async function install(app) {
       flash(error.message, "danger");
       throw error;
     } finally {
+      clearPending();
       busy = false;
     }
   });
@@ -863,6 +881,7 @@ export default async function install(app) {
   app.onCleanup(() => {
     view.popupEnabled = previousPopupEnabled;
     app.map.remove(ringLayer);
+    app.map.remove(pendingLayer);
     app.map.remove(lassoLayer);
   });
 
